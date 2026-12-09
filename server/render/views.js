@@ -435,6 +435,12 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
     const actions = [html`<a href="${base}/history">History</a>`];
     if (v.canEdit) actions.unshift(html`<a href="${base}/edit">Edit</a>`), actions.push(html`<a href="${base}/settings">Page settings</a>`);
     if (shareUrl) actions.unshift(html`${raw(kit.share({ title, url: shareUrl, text: shareText || '', image: shareImage || null, kind: 'page', id: page.id }))} ${raw(kit.askAgent({ text: `About the wiki page “${title}” (${shareUrl}): ` }))}`);
+    // Save (plan 10.1): the page goes to the person's Saved on every OpenVibe site (openvibe-shared ov-save.js).
+    if (shareUrl && page.state === 'published') {
+        let site = '';
+        try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { site = ''; }
+        if (site) actions.splice(1, 0, html`<button data-ov-save data-site="${site}" data-kind="page" data-id="${String(page.id)}" data-title="${title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
+    }
     return html`${crumbs(trail)}
 <article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}">
 <header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a, i) => html`${i ? ' · ' : ''}${a}`)}</nav>${pageFacts(v, base)}</header>
