@@ -127,9 +127,11 @@ ${body}<p class="wk-more"><a href="/s/${e(s.slug)}">Every page of ${s.name}, as 
         stats.links ? ['Links between pages', stats.links] : null,
     ].filter(Boolean) : [];
     const firstOfficial = shelved[0];
-    const aside = html`<div class="wk-h-panel wk-vibe-panel"><h2 class="wk-h-panel-h">Vibe a wiki</h2>${vibeForm({ actor, compact: true })}
+    // The side panel is an <aside> (UI note #27, Codex 12-09: the shared search helper offered its heading "Vibe a wiki"
+    // as a search to try, so the search box and the generate panel said the same words; it skips asides).
+    const aside = html`<aside class="wk-h-panel wk-vibe-panel" aria-labelledby="wk-vibe-h"><h2 class="wk-h-panel-h" id="wk-vibe-h">Vibe a wiki</h2>${vibeForm({ actor, compact: true })}
 ${stats && stats.pages ? html`<dl class="wk-h-stats">${tiles.slice(0, 4).map(([k, v]) => html`<div><dt>${k}</dt><dd>${v.toLocaleString('en-US')}</dd></div>`)}</dl>` : ''}
-<form class="wk-h-search" action="/search" method="get" role="search"><label for="wk-hq">Search every public page</label><span><input id="wk-hq" name="q" type="search" placeholder="Search pages"><button type="submit">Search</button></span></form></div>`;
+<form class="wk-h-search" action="/search" method="get" role="search"><label for="wk-hq">Search every public page</label><span><input id="wk-hq" name="q" type="search" placeholder="Search pages"><button type="submit">Search</button></span></form></aside>`;
     const steps = showcase.steps({
         title: 'How a page comes together',
         items: [
