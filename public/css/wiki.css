@@ -66,6 +66,22 @@ table { border-collapse: collapse; }
 .wk-history th, .wk-history td, .wk-fields th, .wk-fields td, .wk-citations th, .wk-citations td { padding: 4px 8px; border-bottom: 1px solid var(--wk-line); text-align: left; vertical-align: top; }
 .wk-citations blockquote { margin: 4px 0 0 12px; color: var(--wk-muted); font-style: italic; }
 .wk-history tr.wk-live { background: var(--wk-panel); }
+/* On a phone a revision is a card, never seven squeezed columns (12-09, UI note #288: dates broke into three lines,
+   "Saved" and "Revision" broke mid-word, the paired radios were hard to hit): From, To and the number on one line with
+   44 px radios, then Saved, By, Kind and Note, each named. */
+@media (max-width: 640px) {
+  .wk-history { display: block; overflow: visible; }
+  .wk-history thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wk-history tbody { display: grid; gap: 10px; }
+  .wk-history tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 2px 14px; align-items: center; padding: 8px 12px; border: 1px solid var(--wk-line); border-radius: 12px; }
+  .wk-history td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+  .wk-history td:nth-child(n+4) { grid-column: 1 / -1; }
+  .wk-history td[data-label="From"], .wk-history td[data-label="To"] { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+  .wk-history td[data-label="From"]::before, .wk-history td[data-label="To"]::before { content: attr(data-label); font-size: 13px; }
+  .wk-history td[data-label="From"] input, .wk-history td[data-label="To"] input { width: 22px; height: 22px; margin: 0; }
+  .wk-history td:nth-child(3) { font-weight: 700; }
+  .wk-history td:nth-child(n+4)::before { content: attr(data-label) " "; font-size: 12px; opacity: .7; margin-right: 4px; }
+}
 .wk-tree { padding-left: 1.2em; }
 /* The home: space cards, the empty community state, the recent list. */
 .wk-spaces { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
