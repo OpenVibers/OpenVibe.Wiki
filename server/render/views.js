@@ -459,7 +459,22 @@ ${actor && actor.subject ? html`<form method="post" action="${base}/watch" class
 ${raw(discussionHtml(discussion, { space, page, actor }))}`;
 }
 
-function historyPage({ space, page, list, canEdit }) {
+/**
+ * Who saved a revision, for the history's By column (12-10, plan 10.2 / UI note #238): a person's public name (their
+ * @handle as the title), "Imported" for an imported revision, the AI editor for a service; never a raw id.
+ */
+function revisionBy(r, who) {
+    const mode = r.meta && r.meta.authorship && r.meta.authorship.mode;
+    if (mode === 'imported') return html`Imported`;
+    const a = String(r.author || '');
+    const p = a && who ? who.get(a) : null;
+    if (p) return p.username ? html`<span title="@${p.username}">${p.displayName}</span>` : html`${p.displayName}`;
+    if (/^svc:/.test(a)) return html`AI editor`;
+    if (!a) return mode === 'ai' ? html`AI editor` : html`<span class="wk-muted">unknown</span>`;
+    return html`<span class="wk-muted">someone</span>`;
+}
+
+function historyPage({ space, page, list, canEdit, who = new Map() }) {
     const base = wpath(space, page);
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: page.title, url: page.state === 'published' ? base : null }, { name: 'History' }])}
 <section><h1>History of ${page.title}</h1>
@@ -468,7 +483,7 @@ function historyPage({ space, page, list, canEdit }) {
 <table class="wk-history"><thead><tr><th scope="col">From</th><th scope="col">To</th><th scope="col">Revision</th><th scope="col">Saved</th><th scope="col">By</th><th scope="col">Kind</th><th scope="col">Note</th></tr></thead><tbody>
 ${list.map((r, i) => html`<tr${r.published ? raw(' class="wk-live"') : ''}><td data-label="From"><input type="radio" name="a" value="${String(r.number)}" aria-label="Compare from revision ${String(r.number)}"${i === 1 ? raw(' checked') : ''}></td><td data-label="To"><input type="radio" name="b" value="${String(r.number)}" aria-label="Compare to revision ${String(r.number)}"${i === 0 ? raw(' checked') : ''}></td>
 <td><a href="${base}?rev=${String(r.number)}">${String(r.number)}</a>${r.published ? html` <span class="wk-tag">published</span>` : ''}</td>
-<td data-label="Saved">${t(r.createdAt)}</td><td data-label="By">${r.author || ''}</td>
+<td data-label="Saved">${t(r.createdAt)}</td><td data-label="By">${revisionBy(r, who)}</td>
 <td data-label="Kind">${r.kind}${r.meta && r.meta.authorship && r.meta.authorship.mode !== 'human' ? html` · ${r.meta.authorship.mode === 'ai' ? 'AI-generated' : r.meta.authorship.mode}` : ''}${r.proposal ? html` · proposal ${r.proposal.status}` : ''}</td>
 <td data-label="Note">${r.message || ''} <a class="wk-muted" href="${base}/sources?rev=${String(r.number)}">${String(r.citationCount)} source(s)</a>
 ${r.aiAssisted ? html` <span class="wk-tag">${r.needsReview ? 'AI-assisted, not yet reviewed' : (r.labels && r.labels.length ? r.labels.map((l) => l.charAt(0).toLowerCase() + l.slice(1)).join(', ') : 'AI-assisted')}</span>` : ''}
