@@ -17,6 +17,7 @@ const { createReadiness } = require('openvibe-shared/ready');
 const { createSessionRoutes } = require('./auth/session');
 const { createApi } = require('./http/api');
 const { createPages } = require('./http/pages');
+const { createNames } = require('./identity/names');
 const { createMachine } = require('./http/machine');
 const { createActorLimits } = require('./http/actor-limits');
 const { actorMiddleware } = require('./http/common');
@@ -165,7 +166,9 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
     app.post(['/new-space', '/s/*', '/w/*', '/proposals/*'], limiter(10 * 60000, 120));
     // Search scans the text of every published page (LIKE): a person's pace, not a crawler's.
     app.get('/search', limiter(60000, 60));
-    const pages = createPages({ svc, viewers, platform, config, log, limits, vibes, sharing });
+    // Editors' public names on a page's history (plan 10.2): resolved through the Network, kept six hours.
+    const names = createNames({ config, log });
+    const pages = createPages({ svc, viewers, platform, config, log, limits, vibes, sharing, names });
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json, and the Markdown twins of the
     // public pages (the home, a wiki's page tree and its articles). Only the manifest and a twin request
     // reach it — the layer renders every page signed out, and a wiki page is not one page (a signed-in

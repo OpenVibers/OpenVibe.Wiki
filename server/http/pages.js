@@ -47,7 +47,7 @@ const { createFrameGroups } = require('./frame-groups');
 // What the home says in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
 
-function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, frameGroups = createFrameGroups({ url: config.frameUrl }) }) {
+function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }) }) {
     const router = express.Router();
     const form = express.urlencoded({ extended: false, limit: '600kb' });
     router.use(actorMiddleware(viewers, { services: false }));
@@ -465,7 +465,10 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const found = await locate(req, res, '/history');
         if (!found) return;
         const { space, page } = found;
-        send(req, res, 200, views.historyPage({ space, page, list: await svc.history(page, { limit: 500, actor: req.actor }), canEdit: svc.access.canEdit(space, req.actor) }), {
+        const list = await svc.history(page, { limit: 500, actor: req.actor });
+        // Who saved each revision, by public name (12-10, plan 10.2: the history showed raw usr_ ids).
+        const who = names ? await names.lookup(list.map((r) => r.author)) : new Map();
+        send(req, res, 200, views.historyPage({ space, page, list, who, canEdit: svc.access.canEdit(space, req.actor) }), {
             title: `History of ${page.title}`, robots: 'noindex, follow', cache: page.state === 'published' && svc.access.effectiveVisibility(space, page) === 'public' ? 'public' : null,
         });
     }));
