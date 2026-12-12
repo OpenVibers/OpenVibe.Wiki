@@ -9,10 +9,10 @@
   "domain": "openvibe.wiki",
   "contracts": "openvibe-contracts v0.458.0",
   "sdk": "openvibe-sdk v0.202.0",
-  "shared": "openvibe-shared v4.406.0",
+  "shared": "openvibe-shared v4.409.0",
   "packages": [
     "openvibe-publishing v1.7.0",
-    "openvibe-shared v4.406.0",
+    "openvibe-shared v4.409.0",
     "openvibe-sdk v0.202.0"
   ],
   "capabilities": [
@@ -46,5 +46,5 @@
     "per-actor limits (openvibe-sdk/limits)"
   ],
   "database": "PostgreSQL ov_wiki (ADR-035), schema migrations/0001_initial.sql",
-  "updated": "2026-12-11"
+  "updated": "2026-12-12"
 }
