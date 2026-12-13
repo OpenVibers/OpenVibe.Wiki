@@ -19,6 +19,21 @@ const e = encodeURIComponent;
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const VIS_LABEL = { public: 'Public', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members)', private: 'Private (people with a role in this wiki)' };
 
+/**
+ * Who can read a page, among what its wiki allows (UI note #647, Codex at 390 px, 12-12: a new page in a Private wiki
+ * offered and preselected Public, with nothing saying a page is never wider than its wiki). A page is read as the
+ * stricter of the two (wiki/access.js effectiveVisibility), so the choices start at the wiki's own, which is the default.
+ */
+const VIS_RANK = { public: 0, members: 1, vip: 2, private: 3 };
+function pageVisibilityField(space, chosen) {
+    const floor = VIS_RANK[space.visibility] == null ? 0 : VIS_RANK[space.visibility];
+    const allowed = ['public', 'members', 'vip', 'private'].filter((v) => VIS_RANK[v] >= floor);
+    const pick = allowed.includes(chosen) ? chosen : allowed[0];
+    const name = (v) => (v === allowed[0] && floor > 0 ? `Same as the wiki: ${VIS_LABEL[v]}` : VIS_LABEL[v]);
+    return html`<label>Who can read it <select name="visibility">${allowed.map((v) => html`<option value="${v}"${pick === v ? raw(' selected') : ''}>${name(v)}</option>`)}</select></label>
+${floor > 0 ? html`<p class="muted">This wiki is ${VIS_LABEL[space.visibility].split(' (')[0].toLowerCase()}: a page can be narrower than its wiki, never wider.</p>` : ''}`;
+}
+
 function wpath(space, page) { return `/w/${e(space.slug)}/${e(page.slug)}`; }
 
 /** rel for outbound links (citations, infobox URLs): community wikis add ugc (see service.linkRel). */
@@ -536,7 +551,7 @@ ${preview ? html`<section class="wk-preview" aria-label="Preview"><h2>Preview (n
 <input type="hidden" name="base_revision" value="${String(baseRevision)}">
 <label>Title <input type="text" name="title" required maxlength="200" value="${values.title || ''}"></label>
 ${isNew ? html`<label>Parent page <select name="parent_id"><option value="">(top level)</option>${parents.map((p) => html`<option value="${p.id}"${values.parent_id === p.id ? raw(' selected') : ''}>${p.title}</option>`)}</select></label>
-<label>Visibility <select name="visibility">${['public', 'members', 'vip', 'private'].map((v) => html`<option value="${v}"${(values.visibility || defaultVisibility || 'public') === v ? raw(' selected') : ''}>${VIS_LABEL[v]}</option>`)}</select></label>` : ''}
+${pageVisibilityField(space, values.visibility || defaultVisibility)}` : ''}
 <label>Summary (one sentence, optional) <input type="text" name="summary" maxlength="300" value="${values.summary || ''}"></label>
 <label>Text (Markdown; link pages with [[Page title]] or [[space:Page title|label]]) <textarea name="body" rows="22">${values.body || ''}</textarea></label>
 <label>Infobox (one row per line: <code>Label | type | value</code>; types: text, number, date, url, boolean, page, media) <textarea name="infobox" rows="5">${values.infobox || ''}</textarea></label>
