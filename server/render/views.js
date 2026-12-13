@@ -434,6 +434,16 @@ function pageFacts(v, base) {
     return html`<p class="wk-facts">${facts.map((f, i) => html`${i ? html`<span aria-hidden="true"> · </span>` : ''}<span>${f}</span>`)}${badge ? html` ${badge}` : ''}</p>`;
 }
 
+/**
+ * Elsewhere on OpenVibe (plan 10r(c), 12-12): Shared ov-related.js (4.419.0, loaded by the navbar for [data-ov-related])
+ * asks the Search Fabric for the page's title on the other OpenVibe sites. Only on a published page everyone may read: a
+ * private page's title never goes to a search.
+ */
+function relatedPlace(space, page) {
+    const open = page && page.state === 'published' && space && (space.visibility || 'public') === 'public' && (page.visibility || 'public') === 'public';
+    return open && page.title ? html`<section class="wk-related" data-ov-related data-q="${page.title}" data-site="openvibe.wiki" data-limit="6"></section>` : '';
+}
+
 function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
@@ -471,7 +481,7 @@ ${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.m
 <footer class="wk-meta"><p>Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
 ${actor && actor.subject ? html`<form method="post" action="${base}/watch" class="wk-inline"><input type="hidden" name="on" value="${v.watching ? '0' : '1'}"><button type="submit">${v.watching ? 'Stop watching' : 'Watch this page'}</button></form>` : ''}</footer>
 </article>
-${raw(discussionHtml(discussion, { space, page, actor }))}`;
+${raw(discussionHtml(discussion, { space, page, actor }))}${relatedPlace(space, page)}`;
 }
 
 /**
@@ -747,7 +757,7 @@ function signInPage({ next, message }) {
 module.exports = {
     vibePage, vibeProgress, vibeForm,
     vipGateBody, sharedGateBody,
-    home, homeJsonLd, spacePage, articlePage, historyPage, sourcesPage, diffPage, editPage, formValuesFromRevision, newSpacePage,
+    home, homeJsonLd, spacePage, articlePage, relatedPlace, historyPage, sourcesPage, diffPage, editPage, formValuesFromRevision, newSpacePage,
     spaceSettingsPage, importPage, pageSettingsPage, revertPage, confirmPublishPage, proposalsPage, searchPage, recentPage,
     signInPage, errorBody, wpath, VIS_LABEL,
 };
