@@ -23,4 +23,9 @@ assert.deepStrictEqual(options(render({ visibility: 'members' })), ['*members', 
 html = render({ visibility: 'public' }, {}, 'members');
 assert.deepStrictEqual(options(html), ['public', '*members', 'vip', 'private']);
 assert.ok(!/never wider/.test(html), 'nothing to explain in a public wiki');
+// The wiki's settings (UI note #648): its default for new pages offers the same, the wiki's own first.
+const settings = (space) => String(views.spaceSettingsPage({ space: { id: 1, slug: 'qa', title: 'QA', ...space }, roles: [] }));
+const defaults = (html) => [...html.matchAll(/<select name="default_visibility">([\s\S]*?)<\/select>/g)].flatMap((m) => [...m[1].matchAll(/<option value="([a-z]+)"( selected)?>/g)].map((o) => `${o[2] ? '*' : ''}${o[1]}`));
+assert.deepStrictEqual(defaults(settings({ visibility: 'private', default_visibility: 'public' })), ['*private'], 'a private wiki offers private new pages only');
+assert.deepStrictEqual(defaults(settings({ visibility: 'public', default_visibility: 'members' })), ['public', '*members', 'vip', 'private']);
 console.log('page-visibility-within-wiki: a page is offered only what its wiki allows, the wiki\'s own first, and told why');
