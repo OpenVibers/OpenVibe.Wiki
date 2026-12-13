@@ -613,7 +613,9 @@ function spaceSettingsPage({ space, roles, error = null, flash = null }) {
 <p><button type="submit" name="op" value="settings">Save settings</button></p></form>
 <h2>New pages</h2>
 <form method="post" action="/s/${e(space.slug)}/settings" class="wk-form"><input type="hidden" name="op" value="sharing">
-<label>Who can read a new page <select name="default_visibility">${['public', 'members', 'vip', 'private'].map((v) => html`<option value="${v}"${(space.default_visibility || 'public') === v ? raw(' selected') : ''}>${VIS_LABEL[v]}</option>`)}</select></label>
+${(() => { const floor = VIS_RANK[space.visibility] || 0; const allowed = ['public', 'members', 'vip', 'private'].filter((v) => VIS_RANK[v] >= floor); const pick = allowed.includes(space.default_visibility) ? space.default_visibility : allowed[0];
+    // UI note #648 (12-12): a private wiki offered Public for its new pages; a page is never wider than its wiki.
+    return html`<label>Who can read a new page <select name="default_visibility">${allowed.map((v) => html`<option value="${v}"${pick === v ? raw(' selected') : ''}>${v === allowed[0] && floor > 0 ? `Same as the wiki: ${VIS_LABEL[v]}` : VIS_LABEL[v]}</option>`)}</select></label>`; })()}
 <p class="wk-muted">This is only the starting choice; each page can differ in its own Share sheet.</p>
 <label class="wk-check"><input type="checkbox" name="apply" value="1"> Apply it to all existing pages in this wiki too</label>
 <p><button type="submit">Save the default</button></p></form>
