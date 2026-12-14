@@ -630,8 +630,8 @@ ${(() => { const floor = VIS_RANK[space.visibility] || 0; const allowed = ['publ
 <label class="wk-check"><input type="checkbox" name="apply" value="1"> Apply it to all existing pages in this wiki too</label>
 <p><button type="submit">Save the default</button></p></form>
 <h2>Roles</h2>
-<table><thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Since</th><th scope="col"></th></tr></thead><tbody>
-${roles.map((r) => html`<tr><td><code>${r.subject}</code></td><td>${r.role}</td><td>${t(r.granted_at)}</td><td><form method="post" action="/s/${e(space.slug)}/settings" class="wk-inline"><input type="hidden" name="op" value="role"><input type="hidden" name="subject" value="${r.subject}"><input type="hidden" name="role" value=""><button type="submit">Remove</button></form></td></tr>`)}
+<table class="wk-roles"><thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Since</th><th scope="col"><span class="wk-sr">Change</span></th></tr></thead><tbody>
+${roles.map((r) => html`<tr><td data-label="Person"><code>${r.subject}</code></td><td data-label="Role">${r.role}</td><td data-label="Since">${t(r.granted_at)}</td><td><form method="post" action="/s/${e(space.slug)}/settings" class="wk-inline"><input type="hidden" name="op" value="role"><input type="hidden" name="subject" value="${r.subject}"><input type="hidden" name="role" value=""><button type="submit">Remove</button></form></td></tr>`)}
 </tbody></table>
 <form method="post" action="/s/${e(space.slug)}/settings" class="wk-form"><input type="hidden" name="op" value="role">
 <label>Person (usr_… subject id) <input type="text" name="subject" required pattern="usr_[0-9A-Z]{26}"></label>

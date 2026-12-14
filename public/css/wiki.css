@@ -266,3 +266,18 @@ main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap
 }
 /* Design rule 201 (the owner, 11-14): a page starts within 12 px of the bar, 8 px on a phone. */
 @media (max-width: 640px) { .wk-main { padding-top: 8px; } }
+
+/* Roles (12-13, Codex's UI note #849 at 390 px): the person's usr_ id squeezed the table until Remove wrapped as Remo / ve
+   and the date split between its digits. A phone shows each role as its own block of labelled lines, Remove on one line. */
+.wk-roles button { white-space: nowrap; }
+.wk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 560px) {
+  .wk-roles thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .wk-roles, .wk-roles tbody, .wk-roles tr, .wk-roles td { display: block; width: auto; }
+  .wk-roles tr { padding: 10px 0; border-bottom: 1px solid var(--border, rgba(255, 255, 255, .1)); }
+  .wk-roles td { padding: 2px 0; border: 0; white-space: normal; }
+  .wk-roles td[data-label]::before { content: attr(data-label) ": "; color: var(--text-muted, #93a0b4); font-weight: 600; }
+  .wk-roles code { overflow-wrap: anywhere; }
+  .wk-roles td:last-child { padding-top: 6px; }
+  .wk-roles td:last-child button { min-height: 44px; }
+}
