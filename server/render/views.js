@@ -43,8 +43,21 @@ function notice(kind, text) { return html`<p class="wk-notice wk-${kind}" role="
 
 function crumbs(items) { return raw(ssr.breadcrumbsHtml(items)); }
 
+/**
+ * The page that is not here, or went wrong: openvibe-shared's kit.gone (12-13, the owner, of a not-found page on a phone:
+ * "the button styles are lame, need icons, and the overall layout and design for these kinda pages needs overhaul"):
+ * its icon by what happened, Back to the wiki / Search / Recent changes with their icons, a search of the wiki, a report link
+ * on a 404. The page links kit.css (pages.js errorPage).
+ */
 function errorBody({ status, title, message }) {
-    return html`<section class="wk-error"><h1>${title}</h1><p>${message}</p><p class="wk-muted">HTTP ${String(status)}</p><p><a href="/">Back to the wiki</a></p></section>`;
+    const code = Number(status) || null;
+    const icon = code === 410 ? 'trash' : code === 401 || code === 403 ? 'lock' : code && code >= 500 ? 'alert' : 'link-off';
+    return raw(kit.gone({
+        status: code, title, text: message, icon,
+        actions: [{ href: '/', label: 'Back to the wiki', icon: 'home' }, { href: '/search', label: 'Search the wiki', icon: 'search' }, { href: '/recent', label: 'Recent changes', icon: 'clock' }],
+        search: { action: '/search', name: 'q', placeholder: 'Search the wiki', label: 'Search the wiki' },
+        report: code === 404 ? { href: 'https://openvibe.help/tickets/new?site=openvibe.wiki', label: 'Report a broken link' } : null,
+    }));
 }
 
 /** A VIP wiki or page the viewer is not (yet) admitted to: the join prompt (WS-K task 8). */
