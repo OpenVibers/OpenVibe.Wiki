@@ -76,7 +76,10 @@ function createMachine({ svc, config }) {
         });
         const home = seo.canonicalUrl(origin, '/');
         const newest = Math.max(0, ...spaces.map((x) => x.lastmod || 0));
-        return [{ loc: home, lastmod: newest || undefined, decision: navigation(home) }, ...spaces];
+        // 12-15 (the owner: "anything not offered to search engines is offered"): "Vibe a wiki" (its page without a topic
+        // is indexed) and the update log were in no sitemap.
+        const own = ['/vibe', '/updates'].map((p) => { const url = seo.canonicalUrl(origin, p); return { loc: url, lastmod: newest || undefined, decision: navigation(url) }; });
+        return [{ loc: home, lastmod: newest || undefined, decision: navigation(home) }, ...own, ...spaces];
     }
 
     router.get('/sitemap.xml', wrap(async (_req, res) => {
