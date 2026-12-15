@@ -14,7 +14,16 @@
  * reviews it). A policy refusal is final, as News does it; the stub provider's verdict is never recorded. A page the
  * AI editor rejected is looked at again after REVIEW_AGAIN_MS (service.aiEditorQueue), unless a person decided.
  */
+const crypto = require('crypto');
+
 const PER_TICK = 3;
+// A review whose run failed for that page (its answer did not fit the editor's form, its input was refused, or its key
+// met a different input) is asked again an hour later with a new key, at most REVIEW_TRIES times, then recorded as
+// rejected for a person (12-15: OpenVibe.AI answers a key it has seen with that same run, and a key it has seen with a
+// different input with idempotency.conflict, so one page's failed review came back on every tick, 26 times).
+const REVIEW_TRIES = 3;
+const REVIEW_RETRY_MS = 60 * 60 * 1000;
+const failedForThePage = (err) => /^(output|input)\.|^idempotency\./.test(String(err && err.code || ''));
 
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -46,8 +55,9 @@ async function ownFile(url, fetchImpl) {
     } catch { return null; }
 }
 
-function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.fetch }) {
+function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.fetch, now = Date.now }) {
     const ai = platform && platform.ai;
+    const failed = new Map();   // page id -> { n, at }
 
     async function reviewOne(x) {
         const n = x.page.published_revision;
@@ -67,12 +77,17 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
             return await record('rejected', 'Its sources carry no quoted text, so nothing could be checked against them. A person reviews it.');
         }
         if (!paragraphs.length) return await record('rejected', 'No paragraph to check.');
+        const input = {
+            site: 'OpenVibe.Wiki', kind: 'wiki page', title: clean((x.rev.fields && x.rev.fields.title) || x.page.title, 300) || 'Untitled',
+            paragraphs, sources,
+        };
+        // The key names what is checked (a README that changed is a new question; the same text, the same answer) and
+        // the try (a failed run is never asked for again under its own key).
+        const what = crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
+        const tries = (failed.get(x.page.id) || {}).n || 0;
         let r;
         try {
-            r = await ai.run('publishing.review_cited', {
-                site: 'OpenVibe.Wiki', kind: 'wiki page', title: clean((x.rev.fields && x.rev.fields.title) || x.page.title, 300) || 'Untitled',
-                paragraphs, sources,
-            }, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}`, totalMs: 180000 });
+            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000 });
         } catch (err) {
             if (!/^policy\./.test(String(err && err.code || ''))) throw err;
             return await record('rejected', `OpenVibe's AI editor would not review this page (${String(err.code)}). A person reviews it.`);
@@ -89,9 +104,25 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
     async function sweep({ limit = PER_TICK } = {}) {
         if (!ai || !ai.configured) return 0;
         let done = 0;
-        for (const x of await svc.aiEditorQueue({ limit })) {
-            try { if (await reviewOne(x)) done += 1; } catch (err) {
+        let asked = 0;
+        for (const x of await svc.aiEditorQueue({ limit: limit + failed.size })) {
+            if (asked >= limit) break;
+            const f = failed.get(x.page.id);
+            if (f && now() - f.at < REVIEW_RETRY_MS) continue;   // its next try is later; the others go on
+            asked += 1;
+            try {
+                if (await reviewOne(x)) done += 1;
+                failed.delete(x.page.id);
+            } catch (err) {
                 log.warn(`[Wiki] AI editor on ${x.page.id}: ${err.code || err.message}`);
+                if (failedForThePage(err)) {
+                    const k = (f ? f.n : 0) + 1;
+                    if (k < REVIEW_TRIES) { failed.set(x.page.id, { n: k, at: now() }); continue; }
+                    failed.delete(x.page.id);
+                    await svc.recordAiEditorReview(x.page.id, x.page.published_revision, { decision: 'rejected', note: `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.` });
+                    done += 1;
+                    continue;
+                }
                 if (String(err.code || '').startsWith('ai.')) break;
             }
         }
