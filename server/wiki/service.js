@@ -1294,6 +1294,44 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             return items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
         },
 
+        /**
+         * The AI editor's queue (12-15, server/wiki/ai-editor.js; internal, never on HTTP): published, public pages whose
+         * AI-written text nobody (person or AI editor) has decided on yet, oldest first, each with the citations of its
+         * published revision.
+         */
+        async aiEditorQueue({ limit = 3 } = {}) {
+            const out = [];
+            const rows = await expandPublished(await q.allPublishedPublic.all());
+            rows.sort((a, b) => (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
+            for (const x of rows) {
+                const rec = x.rev.meta && x.rev.meta.authorship;
+                if (!rec || !(aiAssistedImport(rec) || authorship.needsReview(rec))) continue;
+                if (x.reviews.person || x.reviews.ai_editor) continue;
+                const [cites] = await citations.forRevisions([{ entityId: x.page.id, revision: x.page.published_revision }]);
+                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [] });
+                if (out.length >= limit) break;
+            }
+            return out;
+        },
+
+        /**
+         * The AI editor's verdict on one published revision, under svc:wiki.ai-editor (internal, never on HTTP): the same
+         * record and index update as a review over the API by a principal holding wiki.review.ai_editor.
+         */
+        async recordAiEditorReview(pageId, revision, { decision, note = null } = {}) {
+            if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
+            const page = await q.pageById.get(pageId);
+            if (!page || page.state === 'deleted') fail(404, 'page.not_found', 'No such page');
+            const n = Number(revision);
+            const actor = { kind: 'service', service: 'svc:wiki.ai-editor', subject: null };
+            return await tx(async () => {
+                const b = await before(page);
+                const review = await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note });
+                if (page.state === 'published' && page.published_revision === n) await sync(b, page.id, actor, { updatedIfIndexChanged: true });
+                return review;
+            });
+        },
+
         /** The home's numbers (public wikis and pages only): wikis, pages, revisions, citations, distinct sources, links between pages. */
         async homeStats() {
             const r = (await q.homeStats.get()) || {};

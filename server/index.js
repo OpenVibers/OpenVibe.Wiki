@@ -112,6 +112,12 @@ async function start({ config, db: givenDb = null, now = () => Date.now(), fetch
         }
         if (platform.eventsConfigured) platform.outbox.start();
         if (platform.ai.configured && platform.media.configured) vibes.startWorker();
+        // The AI editor (server/wiki/ai-editor.js, 12-15): three AI-written pages every ten minutes, checked against their
+        // quoted sources; an approval indexes the page.
+        if (platform.ai.configured) {
+            const editor = require('./wiki/ai-editor').createAiEditor({ svc, platform, log });
+            timers.push(setInterval(() => editor.sweep().catch((err) => log.warn(`[Wiki] AI editor: ${err.message}`)), 10 * 60 * 1000));
+        }
         timers.push(setInterval(() => platform.outbox.refreshCounts().catch(() => {}), 30 * 1000));
         // wiki.projects on Network (Contracts 0.41.0): people whose spaces or roles changed, every minute.
         const projects = require('./integrations/projects-module').createProjectsModule({ db, config, tokens: platform.tokenClient, fetchImpl, now, log });
