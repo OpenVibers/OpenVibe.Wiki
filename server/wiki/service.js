@@ -596,6 +596,9 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         return out;
     }
 
+    // The AI editor looks again at a page it rejected after three days (server/wiki/ai-editor.js).
+    const REVIEW_AGAIN_MS = 3 * 24 * 3600 * 1000;
+
     // ── Public API ───────────────────────────────────────────
     const svc = {
         access, spacePath, pagePath, pageUrl, WikiError, loadRoles: roles,
@@ -1302,11 +1305,16 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         async aiEditorQueue({ limit = 3 } = {}) {
             const out = [];
             const rows = await expandPublished(await q.allPublishedPublic.all());
-            rows.sort((a, b) => (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
+            // Never reviewed first, oldest first; a rejection due again after them.
+            rows.sort((a, b) => (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
             for (const x of rows) {
                 const rec = x.rev.meta && x.rev.meta.authorship;
                 if (!rec || !(aiAssistedImport(rec) || authorship.needsReview(rec))) continue;
-                if (x.reviews.person || x.reviews.ai_editor) continue;
+                if (x.reviews.person) continue;
+                // An AI editor's rejection is looked at again after REVIEW_AGAIN_MS (better sources, a better model);
+                // its approval stands.
+                const ai = x.reviews.ai_editor;
+                if (ai && (ai.decision === 'approved' || !(Date.parse(ai.reviewedAt) < now() - REVIEW_AGAIN_MS))) continue;
                 const [cites] = await citations.forRevisions([{ entityId: x.page.id, revision: x.page.published_revision }]);
                 out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [] });
                 if (out.length >= limit) break;

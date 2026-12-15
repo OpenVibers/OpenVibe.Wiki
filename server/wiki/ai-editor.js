@@ -7,9 +7,12 @@
  * page ("Checked by OpenVibe's AI editor"), a rejection keeps it noindex and waits for a person in Network's review
  * queue. It never writes text.
  *
- * The sources are the published revision's citations with their quoted text. A citation with no quote supports
- * nothing, so a page whose citations carry no quote is recorded as rejected without asking the model (a person
- * reviews it). A policy refusal is final, as News does it; the stub provider's verdict is never recorded.
+ * The sources are the published revision's citations with their quoted text, or, for a file in one of OpenVibers' own
+ * GitHub repositories (the OpenVibe wiki's READMEs), the whole file at that commit: the first sweep (12-15) rejected
+ * pages whose details were in the README but not in the short quote kept with the citation. A citation with no text
+ * supports nothing, so a page whose citations carry none is recorded as rejected without asking the model (a person
+ * reviews it). A policy refusal is final, as News does it; the stub provider's verdict is never recorded. A page the
+ * AI editor rejected is looked at again after REVIEW_AGAIN_MS (service.aiEditorQueue), unless a person decided.
  */
 const PER_TICK = 3;
 
@@ -30,18 +33,34 @@ function paragraphsOf(markdown) {
         .map((text) => ({ text, citations: [] }));
 }
 
-function createAiEditor({ svc, platform, log = console }) {
+// A file in one of OpenVibers' own public repositories, at a commit: read whole from raw.githubusercontent.com.
+const OWN_GITHUB = /^https:\/\/github\.com\/(OpenVibers\/[A-Za-z0-9._-]{1,100})\/blob\/([0-9a-f]{7,40})\/([A-Za-z0-9._\/-]{1,300}\.(?:md|json|txt))$/;
+async function ownFile(url, fetchImpl) {
+    const m = OWN_GITHUB.exec(String(url || ''));
+    if (!m || typeof fetchImpl !== 'function') return null;
+    try {
+        const r = await fetchImpl(`https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}`, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+        if (!r.ok) return null;
+        const text = (await r.text()).trim();
+        return text ? text.slice(0, 20000) : null;
+    } catch { return null; }
+}
+
+function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.fetch }) {
     const ai = platform && platform.ai;
 
     async function reviewOne(x) {
         const n = x.page.published_revision;
         const cites = (x.citations || []).slice(0, 50);
         const record = async (decision, note) => { await svc.recordAiEditorReview(x.page.id, n, { decision, note }); return decision; };
-        const sources = cites.map((c) => ({
-            source_type: 'wiki',
-            ...(c.url ? { url: String(c.url).slice(0, 2000) } : {}),
-            title: clean(c.title || c.url || 'Source', 500),
-            ...(c.quote && c.quote.text ? { content: String(c.quote.text).slice(0, 20000) } : {}),
+        const sources = await Promise.all(cites.map(async (c) => {
+            const content = (await ownFile(c.url, fetchImpl)) || (c.quote && c.quote.text ? String(c.quote.text).slice(0, 20000) : null);
+            return {
+                source_type: 'wiki',
+                ...(c.url ? { url: String(c.url).slice(0, 2000) } : {}),
+                title: clean(c.title || c.url || 'Source', 500),
+                ...(content ? { content } : {}),
+            };
         }));
         const paragraphs = paragraphsOf(x.rev.content);
         if (!sources.some((s) => s.content)) {
@@ -82,4 +101,4 @@ function createAiEditor({ svc, platform, log = console }) {
     return { sweep, reviewOne };
 }
 
-module.exports = { createAiEditor, paragraphsOf, PER_TICK };
+module.exports = { createAiEditor, paragraphsOf, ownFile, PER_TICK };
