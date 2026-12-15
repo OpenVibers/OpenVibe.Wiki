@@ -74,6 +74,7 @@ const ld = (text) => [...text.matchAll(/<script type="application\/ld\+json">([\
         // The home is in the sitemap, first.
         const map = (await H.req(h, 'GET', '/sitemaps/spaces.xml')).text;
         assert.ok(map.indexOf('<loc>http://wiki.test/</loc>') > 0 && map.indexOf('<loc>http://wiki.test/</loc>') < map.indexOf('/s/openvibe'));
+        for (const p of ['/vibe', '/updates']) assert.ok(map.includes(`<loc>http://wiki.test${p}</loc>`), `${p} is listed (12-15)`);
 
         // Shelves by the Frame's groups: a page's domain picks its launcher group; the rest go under the platform.
         const spaces = await h.svc.listSpaces({ kind: 'anonymous' });
