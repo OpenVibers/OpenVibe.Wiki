@@ -29,10 +29,13 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.ok(queue.length >= 3, `AI-imported pages wait (${queue.length})`);
 
         const calls = [];
+        const failFor = new Map();   // page id -> the error code its review runs fail with
         let verdict = 'approved';
         const platform = { ai: { configured: true, run: async (workflow, input, opts) => {
             calls.push({ workflow, input, opts });
             if (verdict === 'refuse') throw Object.assign(new Error('refused'), { code: 'policy.refused' });
+            const failing = failFor.get(opts && opts.idempotencyKey && opts.idempotencyKey.split(':')[1]);
+            if (failing) throw Object.assign(new Error(failing), { code: failing });
             if (verdict === 'stub') return { output: { decision: 'approved', problems: [] }, synthetic: true };
             return { output: verdict === 'approved' ? { decision: 'approved', problems: [], note: 'Every paragraph says what its sources say.' }
                 : { decision: 'rejected', problems: [{ text: 'A claim the sources do not make.', citations: [0] }], note: 'One claim goes beyond its sources.' }, synthetic: false };
@@ -54,7 +57,8 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.ok(call.input.paragraphs.length && call.input.sources.some((s) => s.content), 'paragraphs and sources with text go with it');
         const gh = call.input.sources.filter((x) => /^https:\/\/github\.com\/OpenVibers\//.test(x.url || ''));
         assert.ok(gh.length && gh.every((x) => /^The whole README of https:\/\/raw\.githubusercontent\.com\/OpenVibers\//.test(x.content)), 'a GitHub README goes whole');
-        assert.strictEqual(call.opts.idempotencyKey, `wiki.ai-editor:${first.page.id}:${first.page.published_revision}`);
+        // The key names the page, its revision and what was checked (a changed README is a new question).
+        assert.match(call.opts.idempotencyKey, new RegExp(`^wiki\\.ai-editor:${first.page.id}:${first.page.published_revision}:[0-9a-f]{16}$`));
         const hist = await h.stores.reviews.history(first.page.id);
         assert.deepStrictEqual([hist[0].reviewerKind, hist[0].reviewer, hist[0].decision], ['ai_editor', 'svc:wiki.ai-editor', 'approved']);
         const html = await H.req(h, 'GET', `/w/${first.space.slug}/${first.page.slug}`);
@@ -94,6 +98,38 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         const before = calls.length;
         const done = await editor.sweep({ limit: 2 });
         assert.ok(done <= 2 && calls.length - before <= 2, `two at most a tick (${done})`);
+
+        // A review whose run failed for its page (12-15: output.invalid once, then idempotency.conflict 26 times, its key
+        // reused with a new input) never holds the others and is never asked again under its own key: an hour later with
+        // a new key, then recorded as rejected for a person after three tries.
+        const timed = createAiEditor({ svc: h.svc, platform, log: H.quiet, fetchImpl, now: () => clock });
+        const waiting = await h.svc.aiEditorQueue({ limit: 100 });
+        assert.ok(waiting.length >= 2, `pages to review (${waiting.length})`);
+        const stuck = waiting[0].page.id;
+        failFor.set(stuck, 'output.invalid');
+        const keysFor = (from) => calls.slice(from).map((c) => c.opts.idempotencyKey);
+        let from = calls.length;
+        assert.strictEqual(await timed.sweep({ limit: 2 }), 1, 'the next page is reviewed in the same tick');
+        assert.strictEqual(keysFor(from).length, 2);
+        assert.ok(!/:r\d+$/.test(keysFor(from)[0]) && keysFor(from)[0].includes(`:${stuck}:`));
+        from = calls.length;
+        await timed.sweep({ limit: 2 });
+        assert.ok(!keysFor(from).some((k) => k.includes(`:${stuck}:`)), 'not again within the hour');
+        clock += 61 * 60 * 1000;
+        failFor.set(stuck, 'idempotency.conflict');
+        from = calls.length;
+        await timed.sweep({ limit: 2 });
+        assert.ok(keysFor(from).some((k) => k.includes(`:${stuck}:`) && /:r1$/.test(k)), 'an hour later, a new key');
+        clock += 61 * 60 * 1000;
+        from = calls.length;
+        await timed.sweep({ limit: 2 });
+        assert.ok(keysFor(from).some((k) => k.includes(`:${stuck}:`) && /:r2$/.test(k)), 'the third try');
+        const last = (await h.stores.reviews.history(stuck))[0];
+        assert.deepStrictEqual([last.reviewer, last.decision], ['svc:wiki.ai-editor', 'rejected']);
+        assert.match(String(last.note || last.comment || JSON.stringify(last)), /could not finish a review of this page \(3 tries\)/);
+        assert.ok(!(await h.svc.aiEditorQueue({ limit: 500 })).some((y) => y.page.id === stuck), 'decided: it leaves the queue');
+        failFor.clear();
+
         console.log('ai-editor-sweep: approved pages are indexed and labelled, rejected ones stay out, nothing is decided twice');
     } finally { await h.stop(); }
 })().catch((err) => { console.error(err); process.exit(1); });
