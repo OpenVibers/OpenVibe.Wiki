@@ -11,12 +11,13 @@ const fs = require('fs');
 const path = require('path');
 const H = require('./helpers');
 const { seed } = require('../server/wiki/seed');
-const { createAiEditor, paragraphsOf } = require('../server/wiki/ai-editor');
+const { createAiEditor, paragraphsOf, ownFile } = require('../server/wiki/ai-editor');
 
 const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'openvibe.json'), 'utf8'));
 
 (async () => {
-    const h = await H.boot({ env: { WIKI_GATE_MIN_WORDS: '80' } });
+    let clock = Date.parse('2026-12-15T12:00:00Z');
+    const h = await H.boot({ env: { WIKI_GATE_MIN_WORDS: '80' }, now: () => clock });
     try {
         await seed(h.svc, data, { log: H.quiet });
 
@@ -36,7 +37,13 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
             return { output: verdict === 'approved' ? { decision: 'approved', problems: [], note: 'Every paragraph says what its sources say.' }
                 : { decision: 'rejected', problems: [{ text: 'A claim the sources do not make.', citations: [0] }], note: 'One claim goes beyond its sources.' }, synthetic: false };
         } } };
-        const editor = createAiEditor({ svc: h.svc, platform, log: H.quiet });
+        // Our own README on GitHub is read whole at its commit (raw.githubusercontent.com), not only the citation's quote.
+        const fetched = [];
+        const fetchImpl = async (u) => { fetched.push(u); return { ok: true, text: async () => `The whole README of ${u}.` }; };
+        assert.strictEqual(await ownFile('https://github.com/OpenVibers/OpenVibe.Wiki/blob/cc7a8fc0/README.md', fetchImpl), 'The whole README of https://raw.githubusercontent.com/OpenVibers/OpenVibe.Wiki/cc7a8fc0/README.md.');
+        assert.strictEqual(await ownFile('https://github.com/someone/else/blob/cc7a8fc0/README.md', fetchImpl), null, 'only OpenVibers\' own repositories');
+        assert.strictEqual(await ownFile('https://example.com/README.md', fetchImpl), null);
+        const editor = createAiEditor({ svc: h.svc, platform, log: H.quiet, fetchImpl });
 
         // Approved: recorded as the AI editor's review, the page indexed and labelled.
         const first = queue[0];
@@ -44,7 +51,9 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         const call = calls[0];
         assert.strictEqual(call.workflow, 'publishing.review_cited');
         assert.deepStrictEqual([call.input.site, call.input.kind], ['OpenVibe.Wiki', 'wiki page']);
-        assert.ok(call.input.paragraphs.length && call.input.sources.some((s) => s.content), 'paragraphs and quoted sources go with it');
+        assert.ok(call.input.paragraphs.length && call.input.sources.some((s) => s.content), 'paragraphs and sources with text go with it');
+        const gh = call.input.sources.filter((x) => /^https:\/\/github\.com\/OpenVibers\//.test(x.url || ''));
+        assert.ok(gh.length && gh.every((x) => /^The whole README of https:\/\/raw\.githubusercontent\.com\/OpenVibers\//.test(x.content)), 'a GitHub README goes whole');
         assert.strictEqual(call.opts.idempotencyKey, `wiki.ai-editor:${first.page.id}:${first.page.published_revision}`);
         const hist = await h.stores.reviews.history(first.page.id);
         assert.deepStrictEqual([hist[0].reviewerKind, hist[0].reviewer, hist[0].decision], ['ai_editor', 'svc:wiki.ai-editor', 'approved']);
@@ -57,9 +66,9 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.strictEqual(await editor.reviewOne(queue[1]), 'rejected');
         assert.ok((await H.req(h, 'GET', `/w/${queue[1].space.slug}/${queue[1].page.slug}`)).text.includes('noindex'));
 
-        // No quoted source: rejected without asking the model.
+        // No source with text (not our GitHub, no quote): rejected without asking the model.
         const n = calls.length;
-        assert.strictEqual(await editor.reviewOne({ ...queue[2], citations: queue[2].citations.map((c) => ({ ...c, quote: null })) }), 'rejected');
+        assert.strictEqual(await editor.reviewOne({ ...queue[2], citations: queue[2].citations.map((c) => ({ ...c, url: 'https://example.com/elsewhere', quote: null })) }), 'rejected');
         assert.strictEqual(calls.length, n, 'the model was not asked');
 
         // Decided pages leave the queue; the stub provider's verdict is never recorded; a refusal is final.
@@ -72,6 +81,13 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
             verdict = 'refuse';
             assert.strictEqual(await editor.reviewOne(left[0]), 'rejected', 'a refusal is final');
         }
+
+        // A rejection is looked at again after three days (unless a person decided); an approval stands.
+        assert.ok(!(await h.svc.aiEditorQueue({ limit: 100 })).some((y) => y.page.id === queue[1].page.id), 'not before three days');
+        clock += 3 * 24 * 3600 * 1000 + 1000;
+        const due = await h.svc.aiEditorQueue({ limit: 500 });
+        assert.ok(due.some((y) => y.page.id === queue[1].page.id), 'a rejection is due again after three days');
+        assert.ok(!due.some((y) => y.page.id === queue[0].page.id), 'an approval stands');
 
         // The sweep takes the oldest waiting pages, a few a tick.
         verdict = 'approved';

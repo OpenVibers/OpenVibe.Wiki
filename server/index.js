@@ -115,7 +115,7 @@ async function start({ config, db: givenDb = null, now = () => Date.now(), fetch
         // The AI editor (server/wiki/ai-editor.js, 12-15): three AI-written pages every ten minutes, checked against their
         // quoted sources; an approval indexes the page.
         if (platform.ai.configured) {
-            const editor = require('./wiki/ai-editor').createAiEditor({ svc, platform, log });
+            const editor = require('./wiki/ai-editor').createAiEditor({ svc, platform, log, fetchImpl });
             timers.push(setInterval(() => editor.sweep().catch((err) => log.warn(`[Wiki] AI editor: ${err.message}`)), 10 * 60 * 1000));
         }
         timers.push(setInterval(() => platform.outbox.refreshCounts().catch(() => {}), 30 * 1000));
