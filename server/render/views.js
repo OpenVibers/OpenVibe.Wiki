@@ -382,7 +382,7 @@ function sourcesPage({ space, page, view: v, citations: cites, previous, dropped
 <td>${c.licenseNote || html`<span class="wk-muted">none recorded</span>`}</td>
 <td>${c.firstRevision ? html`<a href="${base}/sources?rev=${String(c.firstRevision)}">revision ${String(c.firstRevision)}</a>, ${t(c.firstAttachedAt)}` : html`<span class="wk-muted">an earlier revision</span>`}</td>
 <td>${c.change === 'kept' && previous ? html`${CHANGE_LABEL.kept} ${String(previous)}` : CHANGE_LABEL[c.change]}</td></tr>`;
-    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: page.title, url: page.state === 'published' ? base : null }, { name: 'Sources' }])}
+    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: page.state === 'published' ? base : null }, { name: 'Sources' }])}
 <section class="wk-inspector"><h1>Sources of ${v.revision.fields.title || page.title}, revision ${String(n)}</h1>
 <p>${v.isPublishedRevision ? 'This is the published revision.' : html`This is not the published revision${page.published_revision && page.state === 'published' ? html` (<a href="${base}/sources">see the published one</a>)` : ''}.`} <a href="${base}?rev=${String(n)}">Read revision ${String(n)}</a> · <a href="${base}/history">history</a></p>
 <p class="wk-muted">Every citation belongs to the revision that used it and is never edited. A later revision keeps a source by carrying it forward; a dropped source stays on the older revision.</p>
@@ -444,7 +444,7 @@ function pageFacts(v, base) {
     }
     if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Not yet reviewed by a person</span>`);
     const badge = badges.length ? html`<span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span>` : '';
-    return html`<p class="wk-facts">${facts.map((f, i) => html`${i ? html`<span aria-hidden="true"> · </span>` : ''}<span>${f}</span>`)}${badge ? html` ${badge}` : ''}</p>`;
+    return html`<p class="wk-facts">${facts.map((f, i) => html`<span>${i ? html`<span aria-hidden="true"> · </span>` : ''}${f}</span>`)}${badge ? html` ${badge}` : ''}</p>`;
 }
 
 /**
@@ -457,13 +457,17 @@ function relatedPlace(space, page) {
     return open && page.title ? html`<section class="wk-related" data-ov-related data-q="${page.title}" data-site="openvibe.wiki" data-limit="6"></section>` : '';
 }
 
+function pageCrumbTitle(space, page, title = page.title) {
+    return space && space.name && title === space.name ? `${title} article` : title;
+}
+
 function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
     const trail = [{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }];
     if (v.parent) trail.push({ name: v.parent.title, url: wpath(space, v.parent) });
-    trail.push({ name: rev.fields.title || page.title });
+    trail.push({ name: pageCrumbTitle(space, page, rev.fields.title || page.title) });
     const banners = [];
     if (flash) banners.push(notice('ok', flash));
     if (page.state !== 'published') banners.push(notice('warn', `This page is ${page.state === 'scheduled' ? 'scheduled, not published yet' : page.state}. Only editors of the wiki can see it.`));
@@ -515,7 +519,7 @@ function revisionBy(r, who) {
 
 function historyPage({ space, page, list, canEdit, who = new Map() }) {
     const base = wpath(space, page);
-    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: page.title, url: page.state === 'published' ? base : null }, { name: 'History' }])}
+    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: page.state === 'published' ? base : null }, { name: 'History' }])}
 <section><h1>History of ${page.title}</h1>
 <p class="wk-muted">Every revision is kept. A revert adds a new revision; nothing is rewritten.</p>
 <form method="get" action="${base}/compare" class="wk-form wk-compare">
@@ -540,7 +544,7 @@ ${canEdit && list.some((r) => r.needsReview) ? html`<h2>Waiting for a person's r
 
 function diffPage({ space, page, diff }) {
     const base = wpath(space, page);
-    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: page.title, url: base }, { name: 'History', url: `${base}/history` }, { name: `Revision ${diff.from} to ${diff.to}` }])}
+    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: base }, { name: 'History', url: `${base}/history` }, { name: `Revision ${diff.from} to ${diff.to}` }])}
 <section><h1>Changes to ${page.title}: revision ${String(diff.from)} to ${String(diff.to)}</h1>
 <p><a href="${base}?rev=${String(diff.from)}">View revision ${String(diff.from)}</a> · <a href="${base}?rev=${String(diff.to)}">View revision ${String(diff.to)}</a> · <a href="${base}/diff/${String(diff.from)}/${String(diff.to)}?mode=line">line diff</a> · <a href="${base}/diff/${String(diff.from)}/${String(diff.to)}">word diff</a></p>
 ${diff.fields.length ? html`<h2>Fields</h2><table class="wk-fields"><thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>${diff.fields.map((f) => html`<tr><th scope="row">${f.field}</th><td><pre>${JSON.stringify(f.from, null, 1)}</pre></td><td><pre>${JSON.stringify(f.to, null, 1)}</pre></td></tr>`)}</tbody></table>` : ''}
@@ -658,7 +662,7 @@ ${roles.map((r) => html`<tr><td data-label="Person"><code>${r.subject}</code></t
 
 function pageSettingsPage({ space, page, v, parents, error = null, flash = null, canManage, shareUrl = '' }) {
     const base = wpath(space, page);
-    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: page.title, url: base }, { name: 'Settings' }])}
+    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: base }, { name: 'Settings' }])}
 <section><h1>Settings of ${page.title}</h1>${error ? notice('error', error) : ''}${flash ? notice('ok', flash) : ''}
 <p>State: <strong>${page.state}</strong>${page.published_revision ? html` · published revision ${String(page.published_revision)}` : ''} · visibility ${page.visibility} (wiki: ${space.visibility})</p>
 <p class="wk-share">${raw(kit.share({ title: page.title, url: shareUrl, kind: 'page', id: page.id }))}</p>
@@ -697,7 +701,7 @@ ${canManage ? html`<h2>Visibility</h2><form method="post" action="${base}/settin
 
 function revertPage({ space, page, to, head }) {
     const base = wpath(space, page);
-    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: page.title, url: base }, { name: 'Revert' }])}
+    return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: base }, { name: 'Revert' }])}
 <section><h1>Revert ${page.title} to revision ${String(to)}</h1>
 <p>This adds revision ${String(head + 1)} with the text, infobox and sources of revision ${String(to)}. Nothing is deleted; <a href="${base}/diff/${String(head)}/${String(to)}">see what changes</a>.</p>
 <form method="post" action="${base}/revert" class="wk-form"><input type="hidden" name="to" value="${String(to)}"><input type="hidden" name="expected_revision" value="${String(head)}">
@@ -743,7 +747,7 @@ ${n ? html`<p class="wk-muted">${String(n)} ${n === 1 ? 'page matches' : 'pages 
 function recentPage({ items }) {
     return html`<section><h1>Recent changes</h1>
 <p>Public pages by the time their current revision was published. <a href="/feed.atom">Atom</a> · <a href="/feed.json">JSON Feed</a></p>
-${items.length ? html`<ol class="wk-recent">${items.map((r) => html`<li><a href="${wpath(r.space, r.page)}">${r.page.title}</a> revision ${String(r.page.published_revision)} · ${r.space.name} · ${t(r.page.revision_published_at)}</li>`)}</ol>` : html`<p class="wk-muted">Nothing published yet.</p>`}
+${items.length ? html`<ol class="wk-recent">${items.map((r) => html`<li><a href="${wpath(r.space, r.page)}">${r.page.title}</a><span class="wk-recent-meta">revision ${String(r.page.published_revision)} · ${r.space.name} · ${t(r.page.revision_published_at)}</span></li>`)}</ol>` : html`<p class="wk-muted">Nothing published yet.</p>`}
 </section>`;
 }
 
