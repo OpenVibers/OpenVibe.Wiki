@@ -479,11 +479,12 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
     if (shareUrl && page.state === 'published') {
         let site = '';
         try { site = new URL(shareUrl).hostname.replace(/^www\./, ''); } catch { site = ''; }
-        if (site) actions.splice(1, 0, html`<button data-ov-save data-site="${site}" data-kind="page" data-id="${String(page.id)}" data-title="${title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`);
+        // In the Share and Ask group, so a hidden Save never leaves an empty place in the row (12-16, UI note #1468).
+        if (site) actions[0] = html`${actions[0]} <button data-ov-save data-site="${site}" data-kind="page" data-id="${String(page.id)}" data-title="${title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`;
     }
     return html`${crumbs(trail)}
 <article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}">
-<header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a, i) => html`${i ? ' · ' : ''}${a}`)}</nav>${pageFacts(v, base)}</header>
+<header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a) => html`<span class="wk-act">${a}</span>`)}</nav>${pageFacts(v, base)}</header>
 ${banners}
 ${raw(infoboxHtml(v.infobox, resolve, outRel(space), { media: (id) => { const a = v.attachments.find((x) => x.mediaId === id); return a && mediaUrl ? figureHtml(a, { urlFor: mediaUrl, unavailableText: UNAVAILABLE[a.brokenReason] || UNAVAILABLE.not_found }) : null; } }))}
 <div class="wk-content">${raw(contentHtml)}</div>
