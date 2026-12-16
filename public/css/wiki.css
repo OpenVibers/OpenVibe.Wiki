@@ -47,6 +47,10 @@ fieldset { border: 1px solid var(--wk-line); border-radius: 6px; margin: 12px 0;
 .ov-breadcrumbs li + li::before { content: ""; display: inline-block; width: 10px; height: 10px; vertical-align: -1px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.9 3.6l8.4 8.4l-8.4 8.4'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.9 3.6l8.4 8.4l-8.4 8.4'/%3E%3C/svg%3E") center / contain no-repeat; margin-right: 4px; color: var(--wk-muted); }
 .wk-article header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
 .wk-actions { font-size: 14px; }
+/* The page's actions wrap as a row with gaps, never "·" text left at a line's end (12-16, UI note #1468). */
+nav.wk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+nav.wk-actions .wk-act { display: contents; }
+nav.wk-actions .wk-act > * { flex: none; }
 .wk-infobox { float: right; clear: right; width: min(320px, 100%); margin: 0 0 16px 16px; background: var(--wk-panel); border: 1px solid var(--wk-line); border-radius: 6px; }
 .wk-infobox table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .wk-infobox th, .wk-infobox td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--wk-line); }
