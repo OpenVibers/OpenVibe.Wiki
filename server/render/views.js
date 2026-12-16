@@ -466,7 +466,7 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
     const trail = [{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }];
-    if (v.parent) trail.push({ name: v.parent.title, url: wpath(space, v.parent) });
+    if (v.parent) trail.push({ name: pageCrumbTitle(space, v.parent), url: wpath(space, v.parent) });
     trail.push({ name: pageCrumbTitle(space, page, rev.fields.title || page.title) });
     const banners = [];
     if (flash) banners.push(notice('ok', flash));
