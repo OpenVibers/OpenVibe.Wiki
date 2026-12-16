@@ -55,14 +55,13 @@ async function ownFile(url, fetchImpl) {
     } catch { return null; }
 }
 
-function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.fetch, now = Date.now }) {
+function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.fetch }) {
     const ai = platform && platform.ai;
-    const failed = new Map();   // page id -> { n, at }
 
-    async function reviewOne(x) {
+    async function reviewOne(x, tries = 0, claimId = null) {
         const n = x.page.published_revision;
         const cites = (x.citations || []).slice(0, 50);
-        const record = async (decision, note) => { await svc.recordAiEditorReview(x.page.id, n, { decision, note }); return decision; };
+        const record = async (decision, note) => await svc.recordAiEditorReview(x.page.id, n, { decision, note, claimId }) ? decision : null;
         const sources = await Promise.all(cites.map(async (c) => {
             const content = (await ownFile(c.url, fetchImpl)) || (c.quote && c.quote.text ? String(c.quote.text).slice(0, 20000) : null);
             return {
@@ -84,7 +83,6 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
         // The key names what is checked (a README that changed is a new question; the same text, the same answer) and
         // the try (a failed run is never asked for again under its own key).
         const what = crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
-        const tries = (failed.get(x.page.id) || {}).n || 0;
         let r;
         try {
             r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000 });
@@ -104,25 +102,23 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
     async function sweep({ limit = PER_TICK } = {}) {
         if (!ai || !ai.configured) return 0;
         let done = 0;
-        let asked = 0;
-        for (const x of await svc.aiEditorQueue({ limit: limit + failed.size })) {
-            if (asked >= limit) break;
-            const f = failed.get(x.page.id);
-            if (f && now() - f.at < REVIEW_RETRY_MS) continue;   // its next try is later; the others go on
-            asked += 1;
+        for (const x of await svc.aiEditorQueue({ limit })) {
+            const { id, published_revision: revision } = x.page;
+            const claimId = crypto.randomUUID();
+            const claim = await svc.claimAiEditorReview(id, revision, x.previousClaim, claimId);
+            if (!claim) continue;
             try {
-                if (await reviewOne(x)) done += 1;
-                failed.delete(x.page.id);
+                if (await reviewOne(x, claim.failures, claimId)) done += 1;
+                else await svc.deferAiEditorReview(id, revision, claimId, claim.failures, 0);
             } catch (err) {
-                log.warn(`[Wiki] AI editor on ${x.page.id}: ${err.code || err.message}`);
+                log.warn(`[Wiki] AI editor on ${id}: ${err.code || err.message}`);
                 if (failedForThePage(err)) {
-                    const k = (f ? f.n : 0) + 1;
-                    if (k < REVIEW_TRIES) { failed.set(x.page.id, { n: k, at: now() }); continue; }
-                    failed.delete(x.page.id);
-                    await svc.recordAiEditorReview(x.page.id, x.page.published_revision, { decision: 'rejected', note: `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.` });
-                    done += 1;
+                    const k = claim.failures + 1;
+                    if (k < REVIEW_TRIES) await svc.deferAiEditorReview(id, revision, claimId, k, REVIEW_RETRY_MS);
+                    else if (await svc.recordAiEditorReview(id, revision, { claimId, decision: 'rejected', note: `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.` })) done += 1;
                     continue;
                 }
+                await svc.deferAiEditorReview(id, revision, claimId, claim.failures, 0);
                 if (String(err.code || '').startsWith('ai.')) break;
             }
         }
