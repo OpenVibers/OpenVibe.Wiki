@@ -315,7 +315,7 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
                 v.plan = plan;
                 v.progress.pages = {};
                 await save(v);
-                await svc.updateSpace(space.id, { name: plan.title.slice(0, 120), description: clip(plan.summary || `A wiki about ${v.topic}.`, 1000) }, actor).catch((err) => log.warn(`[Vibe] ${v.id} space details: ${err && err.message}`));
+                await svc.updateSpace(space.id, { name: plan.title.slice(0, 120), description: clip(stripMarkers(plan.summary) || `A wiki about ${v.topic}.`, 1000) }, actor).catch((err) => log.warn(`[Vibe] ${v.id} space details: ${err && err.message}`));
             }
             // 3. Write the pages, a few at a time; the main page first so the rest hang under it.
             await save(v, { status: 'writing' });
@@ -334,7 +334,7 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
             const written = states.filter((s) => s.status === 'done').length;
             if (!written) throw new VibeError(502, 'vibe.nothing_written', 'No page could be written from what was found');
             await save(v, { status: 'done', error: null, lease_owner: null, lease_until: null, finished_at: now() });
-            await svc.updateSpace(space.id, { description: clip(`${v.plan.summary || `A wiki about ${v.topic}.`}`, 1000) }, actor).catch(() => {});
+            await svc.updateSpace(space.id, { description: clip(`${stripMarkers(v.plan.summary) || `A wiki about ${v.topic}.`}`, 1000) }, actor).catch(() => {});
             log.log(`[Vibe] ${v.id} "${v.topic}": ${written} of ${v.plan.pages.length} pages`);
         } catch (err) {
             if (err && err.status === 429) {
