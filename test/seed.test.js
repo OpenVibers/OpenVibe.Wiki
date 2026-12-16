@@ -59,7 +59,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
             assert.strictEqual(r.status, 200, p.title);
             assert.ok(!r.text.includes('ov-redlink'), `${p.title}: no red links`);
             assert.ok(r.text.includes('summarised with AI assistance'), `${p.title}: authorship disclosed`);
-            assert.ok(r.text.includes('Not yet reviewed by a person.'), `${p.title}: review state disclosed`);
+            assert.ok(r.text.includes('Not yet reviewed by a person'), `${p.title}: review state disclosed`);
             assert.ok(r.text.includes('<meta name="robots" content="noindex, nofollow">'), `${p.title}: noindex`);
         }
         // The home's shelf: the official space's pages under its root page, each a card with its first sentence, and the

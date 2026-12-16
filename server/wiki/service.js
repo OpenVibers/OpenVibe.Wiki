@@ -84,7 +84,6 @@ function disclosureFor(rec, kinds = { person: null, ai_editor: null }) {
     if (!labels.length) {
         // Nobody approved it: the library's own sentence stays ("not yet reviewed by a person").
         const out = { ...d, reviewed: false };
-        if (imported) out.long = `${d.long.replace(/\.\s*$/, '')}. Not yet reviewed by a person.`;
         if (imported) out.short = 'Imported, written with AI assistance';
         return out;
     }

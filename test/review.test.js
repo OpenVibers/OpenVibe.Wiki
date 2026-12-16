@@ -86,7 +86,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         r = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
         assert.ok(r.text.includes('<meta name="robots" content="index, follow">'));
         assert.ok(r.text.includes('Reviewed by a person.'));
-        assert.ok(!r.text.includes('Not yet reviewed by a person.'));
+        assert.ok(!r.text.includes('Not yet reviewed by a person'));
         // The head says what a reader may check (market outcomes 2, 3 and 5): sources, revisions, when this text was
         // accepted, and the review, with its date.
         const facts = (/<p class="wk-facts">[\s\S]*?<\/p>/.exec(r.text) || [''])[0];
@@ -121,7 +121,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.strictEqual((await indexEvents()).pop().event_type, 'wiki.index_document.deleted');
         assert.strictEqual((await updates()).length, before.updates + 2);
         assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-search'));
-        assert.ok((await H.req(h, 'GET', '/w/openvibe/openvibe-search')).text.includes('Not yet reviewed by a person.'));
+        assert.ok((await H.req(h, 'GET', '/w/openvibe/openvibe-search')).text.includes('Not yet reviewed by a person'));
 
         // The legacy-labelled row is reviewable the same way.
         await h.svc.reviewRevision(space.id, 'legacy-import', 1, { decision: 'approved' }, { kind: 'user', subject: editor });
