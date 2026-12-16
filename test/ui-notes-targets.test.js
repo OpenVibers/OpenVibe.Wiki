@@ -1,0 +1,16 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const views = fs.readFileSync(path.join(root, 'server/render/views.js'), 'utf8');
+const layout = fs.readFileSync(path.join(root, 'server/render/layout.js'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public/css/wiki.css'), 'utf8');
+assert.match(views, /<span class="wk-recent-meta">revision \$\{String\(r\.page\.published_revision\)\} · \$\{r\.space\.name\} · \$\{t\(r\.page\.revision_published_at\)\}<\/span>/);
+assert.match(views, /return space && space\.name && title === space\.name \? `\$\{title\} article` : title;/);
+assert.match(views, /facts\.map\(\(f, i\) => html`<span>\$\{i \? html`<span aria-hidden="true"> · <\/span>` : ''\}\$\{f\}<\/span>`\)/);
+assert.ok(layout.includes('data-ov-trending="off"'), 'wiki search keeps its own placeholder');
+assert.match(css, /\.wk-recent-meta \{ flex-basis: 100%; color: var\(--wk-muted\); font-size: \.92em; \}/);
+assert.match(css, /\.wk-facts > span \{ white-space: nowrap; \}/);
+assert.match(css, /nav\.wk-actions \.wk-act > a:not\(\[class\]\) \{ display: inline-flex; align-items: center; min-height: 44px; \}/);
+console.log('ui-notes-targets: Wiki recent meta, facts, search and History target are pinned');
