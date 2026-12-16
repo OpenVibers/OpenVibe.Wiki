@@ -1,4 +1,12 @@
 'use strict';
+
+/** The search box's suggestions (openvibe-shared ov-trending's data-ov-trending-items): this wiki's other pages, so the
+ *  box cycles what a reader can find, not the article's own headings (12-16, UI note #1420). */
+const searchItemsAttr = (items) => {
+    const list = (Array.isArray(items) ? items : []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 6);
+    if (!list.length) return '';
+    return ` data-ov-trending-items='${JSON.stringify(list).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;')}'`;
+};
 /**
  * Page shell: every page is server-rendered through this, as openvibe-publishing/layout's document
  * (openvibe-shared/shell page()). The <head> SEO block has robots always explicit: the indexability
@@ -117,7 +125,7 @@ function renderPage(o) {
         mainClass: 'wk-main',
         // The site's name is in the navbar above; this row is the wiki's search, and says the name only where there is no
         // navbar (without JavaScript).
-        header: `<header class="wk-bar"><noscript><a class="wk-brand" href="/">${SITE_NAME}</a></noscript><form class="wk-search" action="/search" method="get" role="search"><label for="wk-q" class="wk-sr">Search the wiki</label><input id="wk-q" name="q" type="search" placeholder="Search the wiki" value="${esc(o.query || '')}"><button type="submit">Search</button></form><noscript><span class="wk-account">${who}</span></noscript></header>`,
+        header: `<header class="wk-bar"><noscript><a class="wk-brand" href="/">${SITE_NAME}</a></noscript><form class="wk-search" action="/search" method="get" role="search"${searchItemsAttr(o.searchItems)}><label for="wk-q" class="wk-sr">Search the wiki</label><input id="wk-q" name="q" type="search" placeholder="Search the wiki" value="${esc(o.query || '')}"><button type="submit">Search</button></form><noscript><span class="wk-account">${who}</span></noscript></header>`,
         body: o.body,
         // The page names its Markdown twin (openvibe-shared/agent-layer) and the site's llms.txt.
         head: [o.blocksCss ? `<link rel="stylesheet" href="${asset('css/blocks.css')}">\n<link rel="stylesheet" href="${asset('css/wiki.css')}">` : '', ...(o.blocksCss ? (o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(serve.url(name))}">`) : []), hasTwin ? seo.linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).head : '', o.head].filter(Boolean).join('\n'),
