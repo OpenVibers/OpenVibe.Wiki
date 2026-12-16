@@ -29,6 +29,12 @@ const H = require('./helpers');
         assert.ok(r.text.includes(`href="/w/links/${beta.slug}"`), 'the link to Beta resolved');
         assert.ok(r.text.includes(`href="/w/links/${gamma.slug}"`), 'the lower-case link to Gamma resolved to the same page');
         assert.ok(r.text.includes('Missing page'), 'a page that does not exist is still named');
+        // The search box suggests this wiki's other pages, never the article's own headings (UI note #1420).
+        const items = /<form class="wk-search"[^>]*data-ov-trending-items='([^']*)'/.exec(r.text);
+        assert.ok(items, 'the search form carries its own suggestions');
+        const list = JSON.parse(items[1].replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&amp;/g, '&'));
+        assert.ok(list.includes('Beta') && list.includes('Gamma'), `the other pages: ${list}`);
+        assert.ok(!list.includes('Alpha'), 'never the page being read');
         console.log('article links ok');
     } finally {
         await h.stop();
