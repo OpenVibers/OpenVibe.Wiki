@@ -136,7 +136,7 @@ function createMachine({ svc, config }) {
     }
 
     const publicFeedItems = (items) => items.filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
-        title: i.title, link: i.url, guid: i.id, description: i.summary, published: i.published, updated: i.updated,
+        title: i.title, link: i.url, guid: i.id, description: i.summary, author: 'OpenVibe.Wiki', published: i.published, updated: i.updated,
     }));
     const feedMeta = { title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, description: 'Public wiki pages by the time their current revision was published.', language: 'en' };
     async function sendMainFeed(req, res, format) {
