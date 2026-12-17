@@ -119,10 +119,10 @@ const H = require('./helpers');
         assert.strictEqual(prop.status, 'pending');
         assert.strictEqual(r.json.revision.authorship.mode, 'ai');
         const n = prop.revision;
-        // Publishing the AI revision without approval is refused (by the Publishing authorship rules).
+        // A pending proposal still requires approval through its own workflow.
         r = await H.req(h, 'POST', `/api/v1/pages/${pageId}/publish`, { token: tok(editor), body: { revision: n } });
         assert.strictEqual(r.status, 409);
-        assert.strictEqual(r.json.code, 'ai_generated_unreviewed');
+        assert.strictEqual(r.json.code, 'proposal.approval_required');
         // The public page still shows the human revision.
         assert.ok(!(await H.req(h, 'GET', '/w/garden/tomatoes')).text.includes('Proposed by a workflow'));
         // Readers never see an unapproved AI revision, not even through history or ?rev=.

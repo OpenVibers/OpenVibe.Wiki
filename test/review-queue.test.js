@@ -1,6 +1,6 @@
 'use strict';
 /**
- * GET /api/v1/review-queue: the published pages whose AI-assisted text nobody has reviewed yet,
+ * GET /api/v1/review-queue: published pages held for an actual editorial review reason,
  * staff only, oldest first, with the gate's reason in words and the review path that clears it.
  * Approving a page through its own review route removes it from the queue.
  */
@@ -23,8 +23,11 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
 
         let r = await H.req(h, 'GET', '/api/v1/review-queue', { token: tok(staff, 'admin') });
         assert.strictEqual(r.status, 200, r.text);
+        assert.ok(!r.json.items.some((i) => i.id === page.id), 'unreviewed eligible text is not an approval task');
+        await h.svc.recordAiEditorReview(page.id, page.published_revision, { decision: 'rejected', note: 'Needs a correction' });
+        r = await H.req(h, 'GET', '/api/v1/review-queue', { token: tok(staff, 'admin') });
         const item = r.json.items.find((i) => i.id === page.id);
-        assert.ok(item, 'the seeded AI-assisted page is waiting');
+        assert.ok(item, 'explicit AI editor rejection is waiting for human review');
         assert.deepStrictEqual([item.site, item.kind, item.revision], ['wiki', 'wiki_page', page.published_revision]);
         assert.strictEqual(item.url, `http://wiki.test/w/openvibe/${page.slug}`);
         assert.match(item.title, /Search|search/i);
@@ -42,7 +45,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.strictEqual(approve.status, 201, approve.text);
         r = await H.req(h, 'GET', '/api/v1/review-queue', { token: tok(staff, 'admin') });
         assert.ok(!r.json.items.some((i) => i.id === page.id), 'a reviewed page leaves the queue');
-        assert.strictEqual((await h.stores.reviews.history(page.id)).length, 1, 'the service review log is the audit');
+        assert.strictEqual((await h.stores.reviews.history(page.id)).length, 2, 'the service review log is the audit');
     } finally {
         await h.stop();
     }

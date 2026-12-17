@@ -7,8 +7,8 @@
 
 **Status:** alpha (roadmap Wave 16, Wiki half). **Public at https://openvibe.wiki since 2026-09-23**
 (the launch release also removed the domain from [OpenVibe.Sites](https://github.com/OpenVibers/OpenVibe.Sites)).
-The only content is the official space's 42 AI-assisted seed pages, one for each network repository; no person has reviewed them yet,
-so every page is `noindex` and none is in Search.
+The official space began with 42 AI-assisted seed pages, one for each network repository. Pages disclose
+whether a person reviewed them; lack of a review does not alone prevent eligible content from being indexed.
 **Domain:** `openvibe.wiki` · **Port:** 4800 · **Service id:** `wiki`
 **Plan:** OpenVibe End-to-End Realignment & Implementation Plan, revision 3 — roadmap Wave 16, §15.13, §29, §32.
 **License:** AGPL-3.0 (same as every OpenVibe service).
@@ -22,7 +22,7 @@ Media attachments and Community discussion. AI proposes revisions; a person appr
 publishes. Search indexes only published, public state.
 
 It is the first full consumer of the shared publishing packages
-([openvibe-publishing](https://github.com/OpenVibers/OpenVibe.Publishing) v1.7.0, ADR-019): revisions,
+([openvibe-publishing](https://github.com/OpenVibers/OpenVibe.Publishing) v1.10.1, ADR-019): revisions,
 citations, redirects, the indexability gate, feeds, sitemaps, JSON-LD, authorship, scheduling,
 media references, discussion references and the Search index hooks all come from there. Wiki owns
 its publication state; the packages supply the mechanics.
@@ -70,7 +70,7 @@ and, with the workers on (production), flushes it every minute and runs the rete
   retrieval time and license read from the item's provenance.
 - **The network index** — OpenVibe.Search owns it; Wiki sends `wiki.index_document.*` events.
 - **Publication truth by AI** — never. There are no AI provider calls in Wiki: generated wikis run OpenVibe.AI's
-  registered workflows, and their pages carry the AI disclosure and stay noindex until a person reviews them.
+  registered workflows. Pages carry the AI disclosure and must meet the same eligibility gate as other pages.
 - **Identity** — OpenVibe.Network (subjects `usr_…`, SSO, service principals).
 
 ## What works
@@ -150,8 +150,8 @@ and, with the workers on (production), flushes it every minute and runs the rete
   file, no requests. A key that is not 8–128 hex or alphanumeric is refused by the module: Wiki
   warns and runs with IndexNow off rather than failing to start.
 - **The gate**: `openvibe-publishing/seo` decides indexing per page with explicit reasons
-  (policy: at least `WIKI_GATE_MIN_WORDS` words and `WIKI_GATE_MIN_SOURCES` citations; AI text and
-  AI-assisted imports only after a person's review; owner-requested noindex). Only public, published, indexable pages enter sitemaps and
+  (policy: at least `WIKI_GATE_MIN_WORDS` words and `WIKI_GATE_MIN_SOURCES` citations; holds for stub
+  text, explicit review rejection, and owner-requested noindex). Only public, published, indexable pages enter sitemaps and
   the Search index; members/private/deleted pages are tombstones and never appear in sitemaps,
   feeds or search, and are served `Cache-Control: private, no-store`.
 - **Importing a space**: an owner imports a bundle of pages into their space —
@@ -162,8 +162,9 @@ and, with the workers on (production), flushes it every minute and runs the rete
   page) and imported in one transaction: one bad page imports nothing. Pages are created exactly like
   hand-made ones — drafts unless the bundle says `publish`, the same sanitising renderer, link and
   citation records, events and Search documents — with `imported` authorship naming the importer as
-  the accountable person and where the text comes from; `ai_assisted: true` keeps every page noindex
-  until a person reviews it. Existing slugs stop the import (409) unless `on_existing: "skip"`.
+  the accountable person and where the text comes from. `ai_assisted: true` adds a disclosure but
+  does not replace the publication and source checks. Existing slugs stop the import (409) unless
+  `on_existing: "skip"`.
   Twenty imports per hour per address. Format: [server/wiki/import.js](server/wiki/import.js).
 - **Vibe a wiki** (`/vibe`, `POST /api/v1/vibes`; [server/wiki/vibe.js](server/wiki/vibe.js)): a signed-in person names
   any topic ("Kim Possible", "ancient Rome") and gets a whole wiki about it, in a new user space they own:
@@ -175,7 +176,7 @@ and, with the workers on (production), flushes it every minute and runs the rete
      https, public addresses, 8 MB, real JPEG/PNG/GIF/WebP bytes), stored in OpenVibe.Media for the person (public,
      with source, licence and author in the object's metadata), placed in the text (`[[media:med_…|caption]]`) or the
      infobox (a `media` row), attached, and cited with their licence. The page is imported like any AI-assisted page:
-     published with the disclosure, noindex until a person reviews it; the main page lists every planned page
+     published with the disclosure, indexed only if the gate allows it; the main page lists every planned page
      ("In this wiki"), and the rest hang under it.
 
   The job is a `wiki_vibes` row (migration `0004_vibes.sql`) a worker takes under a lease; progress is saved after every
@@ -189,9 +190,9 @@ and, with the workers on (production), flushes it every minute and runs the rete
   about the network's repositories, summarised from their README/STATUS files at pinned commits,
   each cited with a GitHub permalink and retrieval time, authorship recorded as `imported` with
   `importedFrom.aiAssisted: true` ("summarised with AI assistance"). Idempotent. Being generated
-  text, the pages are published and readable with that disclosure ("Not yet reviewed by a person")
-  but the gate keeps them `noindex` (`ai_generated_unreviewed`) — out of sitemaps, feeds and Search —
-  until a person reviews each one.
+  text, the pages are published and readable with that disclosure ("Not yet reviewed by a person").
+  Eligible pages appear in discovery even without a separate review. An explicit "Needs changes"
+  verdict keeps that revision out until it is accepted.
 - **Reviewing revisions**: owners and editors (people) review an existing AI-assisted revision from
   the history view ("Reviewed — correct" / "Needs changes") or `POST /api/v1/pages/:id/revisions/:n/review`.
   The review goes into the append-only review log; for the published revision the gate is
@@ -318,7 +319,7 @@ Production: `/opt/openvibe.wiki`, env `/etc/openvibe/wiki.env`, unit
 
 - PostgreSQL 18 and Valkey 9 (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- `openvibe-publishing` v1.9.0 (async PostgreSQL stores, ingest and publication chassis), `openvibe-contracts`
+- `openvibe-publishing` v1.10.1 (async PostgreSQL stores, ingest and publication chassis), `openvibe-contracts`
   v0.379.0, `openvibe-shared` v4.462.0
   (Frame, release, metrics, readiness, SEO helpers, legal pages), `openvibe-sdk` v0.216.0 (db, auth, PostgreSQL
   events outbox, per-actor limits, account export and deletion, testing) — pinned release tarballs.
@@ -347,7 +348,7 @@ receipt per export and deletion in `account_data_events`.
   `attached_by` become `deleted`). Revisions and citations are append-only, so only the erasure transaction may clear
   a revision's author (and their id in `meta.authorship.authors`) or a citation's `attached_by`
   (`wiki.account_erasure`, migration `0002_account_erasure.sql`); the text and sources never change.
-- **Kept:** page reviews, since a person's approval is what lets reviewed text stay published.
+- **Kept:** page reviews to retain the editorial record, including explicit holds and their resolution.
 
 ## Capabilities
 
@@ -450,5 +451,5 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-contracts: v0.467.0
 - openvibe-sdk: v0.216.0
 - openvibe-shared: v4.462.0
-- openvibe-publishing: v1.9.0
+- openvibe-publishing: v1.10.1
 <!-- versions:end -->

@@ -1,10 +1,8 @@
 'use strict';
 /**
- * The AI editor's sweep (server/wiki/ai-editor.js, 12-15: AI-written pages were noindex and nothing reviewed them). On
- * the seeded OpenVibe wiki: the queue holds the AI-imported pages nobody decided on; an approval from
- * publishing.review_cited is recorded as an ai_editor review under svc:wiki.ai-editor and indexes the page with its
- * label; a rejection keeps it noindex; a page whose citations carry no quote is rejected without asking the model; the
- * stub provider's verdict and a page decided once are never recorded again; a policy refusal is final.
+ * The AI editor's sweep: previously undecided AI imports can be indexable before review. An approval records
+ * the ai_editor label; a rejection holds the same revision in HTML, API, Search and sitemaps. A page with no quoted
+ * evidence is rejected without calling the model, a synthetic verdict is never recorded, and a policy refusal is final.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -65,10 +63,22 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.ok(html.text.includes('<meta name="robots" content="index, follow">'), 'indexed once approved');
         assert.ok(html.text.includes("Checked by OpenVibe's AI editor"));
 
-        // Rejected: recorded, still noindex.
+        // The absence of a review is not a hold, but a recorded rejection must be.
+        const second = queue[1];
+        const secondPath = `/w/${second.space.slug}/${second.page.slug}`;
+        const publicBefore = await H.req(h, 'GET', `${secondPath}.json`);
+        assert.strictEqual(publicBefore.json.indexability.indexable, true);
+        assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes(secondPath));
         verdict = 'rejected';
-        assert.strictEqual(await editor.reviewOne(queue[1]), 'rejected');
-        assert.ok((await H.req(h, 'GET', `/w/${queue[1].space.slug}/${queue[1].page.slug}`)).text.includes('noindex'));
+        assert.strictEqual(await editor.reviewOne(second), 'rejected');
+        const held = await H.req(h, 'GET', secondPath);
+        assert.strictEqual(held.status, 200);
+        assert.match(held.text, /<meta name="robots" content="noindex, nofollow">/);
+        const heldJson = await H.req(h, 'GET', `${secondPath}.json`);
+        assert.deepStrictEqual(heldJson.json.indexability, { indexable: false, reasons: ['ai_generated_unreviewed'] });
+        assert.strictEqual(heldJson.json.authorship.reviews.ai_editor.decision, 'rejected');
+        assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes(secondPath));
+        assert.ok((await H.outbox(h)).some((e) => e.event_type === 'wiki.index_document.deleted' && e.subject.id === second.page.id));
 
         // No source with text (not our GitHub, no quote): rejected without asking the model.
         const n = calls.length;
