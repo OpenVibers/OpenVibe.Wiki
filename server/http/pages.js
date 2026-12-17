@@ -386,12 +386,12 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
     }));
 
     // ── Articles ─────────────────────────────────────────────
-    async function discussionFor(space, page, actor) {
+    async function discussionFor(space, page, actor, ip) {
         if (page.state !== 'published' || svc.access.effectiveVisibility(space, page) !== 'public') return { state: 'not_public' };
         if (!platform.community.configured) return { state: 'unavailable', reason: 'OpenVibe.Community is not configured on this server' };
         try {
             const threadId = await svc.discussionThread(space, page, platform.community);
-            const data = await platform.community.getThread(threadId, { subject: actor.subject });
+            const data = await platform.community.getThread(threadId, { subject: actor.subject, ip });
             return { state: 'ok', threadId, thread: data.thread, comments: data.comments || [] };
         } catch (err) {
             return { state: 'unavailable', reason: err.code === 'thread.not_found' ? 'the thread was removed' : null };
@@ -449,7 +449,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         await Promise.all([...infoboxTargets].map(async ([value, target]) => infoboxLinks.set(value, await svc.resolveLink(target, req.actor))));
         const [bodyHtml, discussion] = await Promise.all([
             svc.renderRevision(space, v.revision, req.actor),
-            v.isPublishedRevision ? await discussionFor(space, page, req.actor) : { state: 'not_public' },
+            v.isPublishedRevision ? await discussionFor(space, page, req.actor, req.ip) : { state: 'not_public' },
         ]);
         const url = svc.pageUrl(space, page);
         const crumbsLd = [{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }, { name: v.revision.fields.title, url }];
@@ -673,9 +673,9 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         if (!req.actor.subject) return needSignIn(req, res, 'Sign in to comment.');
         const message = String((req.body || {}).message || '').trim();
         if (!message) return res.redirect(303, `${views.wpath(space, page)}#discussion`);
-        const d = await discussionFor(space, page, req.actor);
+        const d = await discussionFor(space, page, req.actor, req.ip);
         if (d.state !== 'ok') return errorPage(req, res, 503, 'Discussion unavailable', 'The discussion is held by OpenVibe.Community, which could not take the comment right now. Nothing was posted.');
-        await platform.community.addComment(d.threadId, { subject: req.actor.subject, message });
+        await platform.community.addComment(d.threadId, { subject: req.actor.subject, message, ip: req.ip });
         res.redirect(303, `${views.wpath(space, page)}#discussion`);
     }));
 
