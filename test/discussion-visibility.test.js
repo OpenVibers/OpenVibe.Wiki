@@ -35,7 +35,8 @@ const H = require('./helpers');
     };
     const scopes = [];
     const tokens = {
-        getToken: async () => 'stub-token',
+        // The SDK asks its token provider per audience/scope (getToken), the discussion client asks authHeaders.
+        getToken: async (ctx = {}) => { scopes.push(ctx); return 'stub-token'; },
         authHeaders: async (ctx = {}) => { scopes.push(ctx); return { Authorization: 'Bearer stub-token' }; },
         invalidate() {},
     };
