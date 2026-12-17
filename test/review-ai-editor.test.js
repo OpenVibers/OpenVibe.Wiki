@@ -50,10 +50,8 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
 
         let html = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
         assert.ok(html.text.includes('<meta name="robots" content="index, follow">'), 'the AI editor\'s approval indexes the page');
-        assert.ok(html.text.includes(AI_LABEL), 'the page says who checked it');
-        assert.ok(html.text.includes('wk-review--ai'), 'in its own badge');
-        assert.ok(!html.text.includes('Reviewed by a person'), 'never as a person\'s review');
-        assert.ok(!html.text.includes('Not yet reviewed by a person'), 'and not as unreviewed');
+        assert.ok(!html.text.includes(AI_LABEL), 'the page head no longer shows review badges');
+        assert.ok(!html.text.includes('wk-review--ai'), 'no AI badge in the page head');
         assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-search'));
 
         // The JSON twin carries the same label and the review kinds.
@@ -68,9 +66,8 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.strictEqual(r.status, 201, r.text);
         assert.strictEqual(r.json.review.reviewerKind, 'person');
         html = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
-        assert.ok(html.text.includes('Reviewed by a person'), 'the person\'s label is unchanged');
-        assert.ok(html.text.includes(AI_LABEL), 'and both are shown');
-        assert.ok(html.text.indexOf('Reviewed by a person') < html.text.indexOf(AI_LABEL) || html.text.includes('wk-review--ai'), 'both badges are in the markup');
+        assert.ok(!html.text.includes('Reviewed by a person'), 'the page head no longer shows a person badge');
+        assert.ok(!html.text.includes(AI_LABEL), 'nor an AI badge in the head');
 
         // A rejection by the AI editor keeps a page hidden and stays in the staff queue, which names the kind.
         const other = await h.svc.findPage(space.id, 'openvibe-network');
@@ -100,7 +97,7 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.strictEqual((await H.req(h, 'GET', '/w/openvibe/legacy-import')).text.includes(AI_LABEL), false);
         await h.svc.reviewRevision(space.id, 'legacy-import', 1, { decision: 'approved' }, { kind: 'user', subject: editor });
         const legacyHtml = await H.req(h, 'GET', '/w/openvibe/legacy-import');
-        assert.ok(legacyHtml.text.includes('Reviewed by a person'));
+        assert.ok(!legacyHtml.text.includes('Reviewed by a person'));
         assert.ok(!legacyHtml.text.includes(AI_LABEL));
         // A plain AI-generated page (not an import) is gated the same way: the AI editor's approval
         // is what lets it publish, and the page names the AI editor.
@@ -113,7 +110,7 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         await h.svc.reviewRevision(space.id, 'generated-page', 1, { decision: 'approved' }, aiActor);
         await h.svc.publish(gen.page.id, {}, SYSTEM);
         const genHtml = await H.req(h, 'GET', '/w/openvibe/generated-page');
-        assert.ok(genHtml.text.includes(AI_LABEL), 'an AI-generated page carries the AI editor label');
+        assert.ok(!genHtml.text.includes(AI_LABEL), 'the page head no longer carries a review badge');
         assert.ok(!genHtml.text.includes('Reviewed by a person'));
 
         console.log('ai editor ok');
