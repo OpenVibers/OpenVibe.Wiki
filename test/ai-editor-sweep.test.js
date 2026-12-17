@@ -63,7 +63,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.deepStrictEqual([hist[0].reviewerKind, hist[0].reviewer, hist[0].decision], ['ai_editor', 'svc:wiki.ai-editor', 'approved']);
         const html = await H.req(h, 'GET', `/w/${first.space.slug}/${first.page.slug}`);
         assert.ok(html.text.includes('<meta name="robots" content="index, follow">'), 'indexed once approved');
-        assert.ok(html.text.includes("Checked by OpenVibe's AI editor"));
+        assert.ok(!html.text.includes('wk-review'), 'page-head review labels are removed');
 
         // Rejected: recorded, still noindex.
         verdict = 'rejected';

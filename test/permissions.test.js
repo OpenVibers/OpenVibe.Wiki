@@ -134,7 +134,7 @@ const H = require('./helpers');
         const ed = await H.req(h, 'GET', `/w/garden/tomatoes?rev=${n}`, { cookie: H.cookieFor(tok(editor)) });
         assert.strictEqual(ed.status, 200);
         assert.ok(ed.text.includes('AI proposal waiting for a person'));
-        assert.ok(ed.text.includes('not yet reviewed by a person'));
+        assert.ok(!ed.text.includes('wk-review'), 'no review badge in the page head');
         // A service cannot approve (reviews are by people); a viewer cannot either.
         r = await H.req(h, 'POST', `/api/v1/proposals/${prop.id}/review`, { token: H.serviceToken({ client: 'ai', cap: ['wiki.revision.publish'] }), body: { decision: 'approved' } });
         assert.strictEqual(r.status, 403);

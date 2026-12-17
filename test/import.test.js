@@ -112,7 +112,8 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         assert.strictEqual((await H.req(h, 'GET', '/w/bakery/rye')).status, 404);
         r = await H.req(h, 'GET', '/w/bakery/rye', { cookie: H.cookieFor(tokEditor) });
         assert.strictEqual(r.status, 200);
-        assert.ok(r.text.includes('Imported from the old bakery wiki'));
+        assert.ok(r.text.includes('Rye'));
+        assert.ok(!r.text.includes('wk-ai'), 'no provenance banner in the page head');
         assert.ok(!/<script>alert|href="javascript/.test(r.text), 'escaped, no javascript: link');
         assert.ok(!r.text.includes('<a class="ov-wikilink" href="/w/bakery/bread">'), 'links go through the usual resolver: a draft target is not a blue link');
 

@@ -165,7 +165,7 @@ const LONG = 'Kim Possible is a teenager who saves the world between classes, wi
         // The main page as a reader sees it.
         r = await H.req(h, 'GET', '/w/kim-possible/kim-possible');
         assert.strictEqual(r.status, 200);
-        assert.match(r.text, /written with AI assistance/i);
+        assert.ok(!r.text.includes('wk-ai'), 'provenance banner removed from page head');
         assert.match(r.text, /<meta name="robots" content="noindex/, 'noindex until a person reviews it');
         assert.match(r.text, new RegExp(`class="wk-ib-pic"[\\s\\S]*?<img src="https://openvibe.media/o/${MED(1)}"`), 'the lead picture in the infobox');
         assert.match(r.text, /Kim Possible on screen \(Picture: Jane Doe, CC BY-SA 4.0\)/, 'captioned with its credit');
