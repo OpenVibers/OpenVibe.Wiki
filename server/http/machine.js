@@ -60,13 +60,6 @@ function createMachine({ svc, config }) {
         ].join('\n'));
     });
 
-    router.get('/.well-known/mcp.json', (_req, res) => {
-        setCache(res, 3600).type('application/json').send(JSON.stringify({ name: 'OpenVibe.Wiki', description: 'Public wikis with full revision history and cited sources.', url: origin, mcpServers: { openvibe: { url: 'https://connect.openvibe.network/mcp', transport: 'streamable-http' } } }));
-    });
-    router.get('/.well-known/mcp.md', (_req, res) => {
-        setCache(res, 3600).type('text/markdown').send(['# OpenVibe.Wiki and MCP', '', 'Public wiki pages, revision history and cited sources are readable at ' + origin + '.', 'OpenVibe Connect exposes MCP over streamable HTTP at https://connect.openvibe.network/mcp.', 'Every public page also has a Markdown twin at the same address plus ".md".'].join('\n'));
-    });
-
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
     async function pageEntries(published = null) {
