@@ -35,6 +35,12 @@ async function lastIndexEvent(h, pageId) {
         // Public and published, but no citations: listable, not indexable (the gate's unsourced).
         const unsourced = (await h.svc.createPage(space.id, { title: 'Unsourced page', body: H.LONG }, owner)).page;
 
+        const draftPage = (await h.svc.createPage(space.id, { title: 'Not ready', body: H.LONG, citations: cite }, owner)).page;
+        let og = await H.req(h, 'GET', '/og/notes/open-page.svg');
+        assert.strictEqual(og.status, 200, 'published page has an OG card');
+        assert.match(og.text, />Open page</, 'card uses the persisted published title');
+        assert.strictEqual((await H.req(h, 'GET', '/og/notes/does-not-exist.svg')).status, 404, 'missing page OG is 404');
+        assert.strictEqual((await H.req(h, 'GET', '/og/notes/not-ready.svg')).status, 404, 'draft OG is 404');
         // Draft: not in sitemap, feed or index; direct URL is 404 for anonymous visitors.
         let r = await H.req(h, 'GET', '/sitemaps/pages-1.xml');
         assert.ok(!r.text.includes('/w/notes/open-page'));

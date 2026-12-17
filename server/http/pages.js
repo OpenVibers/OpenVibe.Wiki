@@ -426,7 +426,8 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const space = await svc.findSpace(req.params[0]);
         const page = space && !space.deleted_at ? await svc.findPage(space.id, req.params[1]) : null;
         if (!page || page.state !== 'published' || !svc.access.canReadPage(space, page, {})) return notFound(req, res);
-        const share = sharing ? await sharing.shareOf(page.id).catch(() => null) : null;
+        let share = null;
+        if (sharing) { try { share = await sharing.shareOf(page.id); } catch { return notFound(req, res); } }
         if (share && share.audience !== 'public') return notFound(req, res);
         const title = page.title || String(req.params[1] || '').replace(/-/g, ' ');
         const xml = (v) => String(v).replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
