@@ -124,7 +124,7 @@ const LONG = 'Kim Possible is a teenager who saves the world between classes, wi
         assert.match(r.text, /Vibe a wiki/);
         assert.match(r.text, /Sign in to vibe/);
         r = await H.req(h, 'GET', '/');
-        assert.match(r.text, /Any topic\./);
+        assert.match(r.text, /Make a wiki about any topic,/);
         assert.match(r.text, /href="\/vibe"/);
 
         // Start one.
