@@ -19,7 +19,8 @@ function frameOf(html, where) {
     assert.strictEqual(count(html, /<title>/g), 1, `${where}: exactly one <title>`);
     assert.strictEqual(count(head, /<link rel="canonical"/g), 1, `${where}: one canonical`);
     assert.strictEqual(count(head, /<meta name="robots"/g), 1, `${where}: one robots meta`);
-    assert.ok(head.includes('<link rel="alternate" type="application/atom+xml" href="/feed.atom" title="OpenVibe.Wiki: recent changes (Atom)">'), `${where}: Atom feed link`);
+    assert.ok(head.includes('<link rel="alternate" type="application/rss+xml" title="OpenVibe.Wiki: recent changes (RSS)" href="/feed.xml">'), `${where}: RSS feed link`);
+    assert.ok(head.includes('<link rel="alternate" type="application/atom+xml" title="OpenVibe.Wiki: recent changes (Atom)" href="/feed.atom">'), `${where}: Atom feed link`);
     assert.ok(head.includes('<link rel="alternate" type="application/feed+json" href="/feed.json" title="OpenVibe.Wiki: recent changes (JSON Feed)">'), `${where}: JSON feed link`);
     assert.ok(/<link rel="stylesheet" href="\/css\/wiki\.css\?v=[0-9a-z]+">/.test(head), `${where}: the wiki stylesheet`);
     assert.ok(/<link rel="[^"]*icon[^"]*"/.test(head), `${where}: the app icon tags`);
