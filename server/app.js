@@ -181,8 +181,8 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
             render: require('./agent-pages').createAgentPages({ router: pages.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
         });
         app.use((req, res, next) => {
-            // The manifest exactly: the rest of /.well-known/ (security.txt) belongs to the app.
-            if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
+            // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
+            if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             const p = String(req.path || '');
             if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
