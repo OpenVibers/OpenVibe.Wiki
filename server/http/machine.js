@@ -6,10 +6,11 @@
  *
  *   /robots.txt          crawl rules + sitemap location + explicit automated-consumer policy
  *   /sitemap.xml         sitemap index → /sitemaps/spaces.xml (the home and every public wiki), /sitemaps/pages-<n>.xml
- *   /feed.atom           recent changes (Atom), /feed.json (JSON Feed 1.1)
+ *   /feed.xml /feed.atom recent changes (RSS and Atom via openvibe-shared/seo.feedXml), /feed.json (JSON Feed 1.1)
  *   /llms.txt            orientation for language models
  *   /llms-full.txt       the same orientation plus an excerpt of every indexable page, bounded
  */
+const crypto = require('crypto');
 const express = require('express');
 const seo = require('openvibe-publishing/seo');
 const ssr = require('openvibe-publishing/ssr');
@@ -29,6 +30,13 @@ function createMachine({ svc, config }) {
     const router = express.Router();
     const origin = config.baseUrl;
     const setCache = (res, s = 300) => res.set('Cache-Control', cache.htmlHeaders({ maxAge: s }));
+    const sendFeed = (req, res, type, xml) => {
+        const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
+        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(xml);
+    };
 
     router.get('/robots.txt', (_req, res) => {
         setCache(res, 3600).type('text/plain').send(seo.robotsTxt({
@@ -127,11 +135,18 @@ function createMachine({ svc, config }) {
         return new Date(times.length ? Math.max(...times) : 0).toISOString();
     }
 
-    router.get('/feed.atom', wrap(async (_req, res) => {
-        const items = await feedItems();
-        const updated = items.some((i) => i.decision.listable) ? null : await emptyFeedUpdated();
-        setCache(res).type('application/atom+xml').send(seo.atomFeed({ title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, feedUrl: `${origin}/feed.atom`, id: `${origin}/feed.atom`, ...(updated ? { updated } : {}) }, items));
+    const publicFeedItems = (items) => items.filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
+        title: i.title, link: i.url, guid: i.id, description: i.summary, published: i.published, updated: i.updated,
     }));
+    const feedMeta = { title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, description: 'Public wiki pages by the time their current revision was published.', language: 'en' };
+    async function sendMainFeed(req, res, format) {
+        const items = publicFeedItems(await feedItems());
+        const updated = items.length ? undefined : await emptyFeedUpdated();
+        const xml = sharedSeo.feedXml({ ...feedMeta, ...(updated ? { updated } : {}), selfUrl: `${origin}/feed.${format === 'rss' ? 'xml' : 'atom'}`, items }, { format });
+        return sendFeed(req, res, format === 'rss' ? 'application/rss+xml' : 'application/atom+xml', xml);
+    }
+    router.get('/feed.atom', wrap(async (req, res) => sendMainFeed(req, res, 'atom')));
+    router.get('/feed.xml', wrap(async (req, res) => sendMainFeed(req, res, 'rss')));
     router.get('/feed.json', wrap(async (_req, res) => {
         setCache(res).type('application/feed+json').send(JSON.stringify(seo.jsonFeed({ title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, feedUrl: `${origin}/feed.json`, description: 'Public wiki pages by the time their current revision was published.' }, await feedItems())));
     }));
@@ -168,6 +183,7 @@ function createMachine({ svc, config }) {
             ],
             optional: [
                 { title: 'Sitemap', url: `${origin}/sitemap.xml` },
+                { title: 'Feeds', url: `${origin}/feed.xml`, note: `RSS and Atom (${origin}/feed.atom) for recent changes` },
                 { title: 'Recent changes (Atom)', url: `${origin}/feed.atom` },
                 { title: 'Recent changes (JSON Feed)', url: `${origin}/feed.json` },
                 { title: 'Full text for language models', url: `${origin}/llms-full.txt` },
