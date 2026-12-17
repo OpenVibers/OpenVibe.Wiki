@@ -397,12 +397,6 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
     const decideWith = (space, page, rev, cites, review) => seo.evaluate(gateFactsWith(space, page, rev, cites.length, review), { policy, now: now() });
     async function decide(space, page, rev) { return seo.evaluate(await gateFacts(space, page, rev), { policy, now: now() }); }
 
-    async function snapshot(page) {
-        if (!page) return null;
-        const space = await q.spaceById.get(page.space_id);
-        return { state: space.deleted_at ? 'deleted' : page.state, visibility: access.effectiveVisibility(space, page), revision: page.published_revision };
-    }
-
     /**
      * After any change to a page: send Search the current document or a tombstone when it differs
      * from the last one sent (members/private pages are always tombstones: never in search), and the
@@ -454,18 +448,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             }));
             await notifyWatchers(space, page, action, page.published_revision, actor);
         }
-        // IndexNow (openvibe-shared/indexnow): tell the engines a public, indexable page appeared,
-        // changed or went away; never for drafts, private, members/VIP or noindex pages. The sitemap is
-        // pinged alongside the page. Only when the publication state moved or Search was sent something
-        // new (a noindex flip moves no state but does change the index), after the commit — a write that
-        // rolls back must not ping — and the module batches and debounces. The previous state's own gate
-        // reasons are not re-read (they are gone by now): a page that was public and published counts as
-        // indexable when it leaves, unless it is still flagged noindex.
-        if (indexnow && indexnow.enabled) {
-            const indexable = state === 'published' && eff === 'public' && !page.noindex && Boolean(decision && decision.indexable);
-            const wasIndexable = Boolean(before) && before.state === 'published' && before.visibility === 'public' && !page.noindex;
-            if ((action || indexChanged) && (indexable || wasIndexable)) {
-                const urls = [pageUrl(space, page), seo.canonicalUrl(origin, '/sitemap.xml')];
+        // Notify for an eligible canonical page, or ask engines to drop a URL that actually was
+        // eligible before. A published-but-held page was never nominated, even when it changes
+        // slug or is withdrawn. On removal do not use the new (potentially private) URL.
+        if (indexnow?.enabled && !page.noindex && (action || indexChanged)) {
+            const url = isPublic && decision?.indexable ? pageUrl(space, page) : before?.indexNowUrl;
+            if (url) {
+                const urls = [url, seo.canonicalUrl(origin, '/sitemap.xml')];
                 afterCommit(() => indexnow.pingSoon(urls));
             }
         }
@@ -473,8 +462,18 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
     }
 
     async function before(page) {
-        const s = await snapshot(page);
-        return s ? { ...s, indexRevision: await sequencer.current('wiki', 'page', page.id) } : null;
+        if (!page) return null;
+        const space = await q.spaceById.get(page.space_id);
+        const state = space.deleted_at ? 'deleted' : page.state;
+        const visibility = access.effectiveVisibility(space, page);
+        const revision = page.published_revision;
+        const indexRevision = await sequencer.current('wiki', 'page', page.id);
+        let indexNowUrl = null;
+        if (indexnow?.enabled && state === 'published' && visibility === 'public' && !page.noindex && revision) {
+            const rev = await revisions.get(page.id, revision);
+            if (rev && (await decide(space, page, rev)).indexable) indexNowUrl = pageUrl(space, page);
+        }
+        return { state, visibility, revision, indexRevision, indexNowUrl };
     }
 
     // ── Side tables written with each revision ───────────────
