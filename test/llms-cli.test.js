@@ -2,6 +2,8 @@
 // Task AX: Wiki MCP discovery, command-line recipes run on fixtures, and llms/llms-full agent links.
 const assert = require('assert');
 const { execFileSync } = require('child_process');
+const express = require('express');
+const { createMachine } = require('../server/http/machine');
 const H = require('./helpers');
 
 const jq = (selector, body) => JSON.parse(execFileSync('jq', ['-c', selector], { input: body, encoding: 'utf8' }).trim());
@@ -72,6 +74,34 @@ const jq = (selector, body) => JSON.parse(execFileSync('jq', ['-c', selector], {
         const fullRes = await H.req(h, 'GET', '/llms-full.txt');
         assert.strictEqual(fullRes.status, 200);
         assert.ok(fullRes.text.includes('Command line') && fullRes.text.includes('curl -fsS "https://openvibe.wiki/api/v1/spaces" | jq'), 'llms-full includes recipes');
+        // A large page list outgrows the 512 KiB cap: keep the recipes first and assert they survive truncation.
+        const hugePages = Array.from({ length: 1600 }, (_, i) => ({
+            space: { id: 's1', slug: 'notes', name: 'Notes', description: 'A wiki' },
+            page: { id: String(i), slug: `page-${i}`, revision_published_at: 1700000000000 },
+            rev: { fields: { title: `Page ${i}`, summary: 'x'.repeat(420) }, content: 'body' },
+            decision: { indexable: true },
+        }));
+        const fake = {
+            publishedPublic: async () => hugePages,
+            listSpaces: async () => [{ id: 's1', slug: 'notes', name: 'Notes', description: 'A wiki', visibility: 'public', updated_at: 1700000000000 }],
+            spacePath: (s) => `/s/${s.slug}`,
+            pageUrl: (s, p) => `https://openvibe.wiki/w/${s.slug}/${p.slug}`,
+        };
+        const app = express();
+        app.use(createMachine({ svc: fake, config: { baseUrl: 'https://openvibe.wiki' } }));
+        const srv = app.listen(0, '127.0.0.1');
+        await new Promise((r) => srv.once('listening', r));
+        try {
+            const res = await fetch(`http://127.0.0.1:${srv.address().port}/llms-full.txt`);
+            const full = await res.text();
+            assert.strictEqual(res.status, 200);
+            assert.ok(Buffer.byteLength(full) <= 512 * 1024, 'llms-full stays within its byte cap');
+            assert.ok(full.includes('## Command line') && full.includes('curl -fsS "https://openvibe.wiki/api/v1/spaces" | jq'), 'recipes survive a large page list');
+            assert.ok(full.indexOf('## Command line') < full.indexOf('## Wikis'), 'recipes come before the truncated pages');
+            assert.ok(full.indexOf('Page 0') < full.length && !full.includes('Page 1599'), 'large page list is truncated after the recipes');
+        } finally {
+            await new Promise((r) => srv.close(r));
+        }
         console.log('llms cli ok');
     } finally {
         await h.stop();

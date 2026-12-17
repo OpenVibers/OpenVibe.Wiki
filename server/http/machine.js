@@ -238,9 +238,10 @@ curl -fsS -H "Accept: text/markdown" "${origin}/" | head -20
         setCache(res, 3600).type('text/plain').send(sharedSeo.llmsFull({
             site: 'OpenVibe.Wiki', summary: AI_SUMMARY, base: origin,
             sections: [
+                // Recipes first so the 512 KiB truncation drops pages, never the command line.
+                { title: 'Command line', pages: [{ title: 'curl and jq recipes', url: `${origin}/llms.txt`, text: commandLine().replace(/^## Command line\n\n/, '') }] },
                 { title: 'Wikis', pages: spaces },
                 { title: 'Pages', pages },
-                { title: 'Command line', pages: [{ title: 'curl and jq recipes', url: `${origin}/llms.txt`, text: commandLine().replace(/^## Command line\n\n/, '') }] },
             ], maxBytes: LLMS_MAX_BYTES,
         }));
     }));
