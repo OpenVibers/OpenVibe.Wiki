@@ -101,8 +101,10 @@ function atom(text) {
         // A listable page: one entry, and the feed's <updated> is that entry's.
         const open = (await h.svc.createPage(space.id, { title: 'Open page', body: H.LONG, citations: cite }, owner)).page;
         await h.svc.publish(open.id, {}, owner);
-        f = atom((await H.req(h, 'GET', '/feed.atom')).text);
+        const openFeed = await H.req(h, 'GET', '/feed.atom');
+        f = atom(openFeed.text);
         assert.deepStrictEqual(f.entries.map((e) => e.href), ['http://wiki.test/w/notes/open-page']);
+        assert.match(openFeed.text, /<author><name>OpenVibe\.Wiki<\/name><\/author>/, 'Atom entries carry the feed author (W3C Atom validator)');
         assert.strictEqual(f.updated, f.entries[0].updated);
         const rss = (await H.req(h, 'GET', '/feed.xml')).text;
         assert.match(rss, /<item><title>Open page<\/title><link>http:\/\/wiki\.test\/w\/notes\/open-page<\/link>/);

@@ -70,7 +70,7 @@ and, with the workers on (production), flushes it every minute and runs the rete
   retrieval time and license read from the item's provenance.
 - **The network index** — OpenVibe.Search owns it; Wiki sends `wiki.index_document.*` events.
 - **Publication truth by AI** — never. There are no AI provider calls in Wiki: generated wikis run OpenVibe.AI's
-  registered workflows, and their pages carry the AI disclosure and stay noindex until a person reviews them.
+  registered workflows. Pages carry the AI disclosure and must meet the same eligibility gate as other pages.
 - **Identity** — OpenVibe.Network (subjects `usr_…`, SSO, service principals).
 
 ## What works
@@ -162,8 +162,9 @@ and, with the workers on (production), flushes it every minute and runs the rete
   page) and imported in one transaction: one bad page imports nothing. Pages are created exactly like
   hand-made ones — drafts unless the bundle says `publish`, the same sanitising renderer, link and
   citation records, events and Search documents — with `imported` authorship naming the importer as
-  the accountable person and where the text comes from; `ai_assisted: true` keeps every page noindex
-  until a person reviews it. Existing slugs stop the import (409) unless `on_existing: "skip"`.
+  the accountable person and where the text comes from. `ai_assisted: true` adds a disclosure but
+  does not replace the publication and source checks. Existing slugs stop the import (409) unless
+  `on_existing: "skip"`.
   Twenty imports per hour per address. Format: [server/wiki/import.js](server/wiki/import.js).
 - **Vibe a wiki** (`/vibe`, `POST /api/v1/vibes`; [server/wiki/vibe.js](server/wiki/vibe.js)): a signed-in person names
   any topic ("Kim Possible", "ancient Rome") and gets a whole wiki about it, in a new user space they own:
@@ -175,7 +176,7 @@ and, with the workers on (production), flushes it every minute and runs the rete
      https, public addresses, 8 MB, real JPEG/PNG/GIF/WebP bytes), stored in OpenVibe.Media for the person (public,
      with source, licence and author in the object's metadata), placed in the text (`[[media:med_…|caption]]`) or the
      infobox (a `media` row), attached, and cited with their licence. The page is imported like any AI-assisted page:
-     published with the disclosure, noindex until a person reviews it; the main page lists every planned page
+     published with the disclosure, indexed only if the gate allows it; the main page lists every planned page
      ("In this wiki"), and the rest hang under it.
 
   The job is a `wiki_vibes` row (migration `0004_vibes.sql`) a worker takes under a lease; progress is saved after every
@@ -319,7 +320,7 @@ Production: `/opt/openvibe.wiki`, env `/etc/openvibe/wiki.env`, unit
 - PostgreSQL 18 and Valkey 9 (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
 - `openvibe-publishing` v1.10.1 (async PostgreSQL stores, ingest and publication chassis), `openvibe-contracts`
-  v0.379.0, `openvibe-shared` v4.461.0
+  v0.379.0, `openvibe-shared` v4.462.0
   (Frame, release, metrics, readiness, SEO helpers, legal pages), `openvibe-sdk` v0.216.0 (db, auth, PostgreSQL
   events outbox, per-actor limits, account export and deletion, testing) — pinned release tarballs.
 - OpenVibe.Network (SSO, JWKS, service principal `wiki`), OpenVibe.Events, OpenVibe.Community,
@@ -449,6 +450,6 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 <!-- versions:start -->
 - openvibe-contracts: v0.467.0
 - openvibe-sdk: v0.216.0
-- openvibe-shared: v4.461.0
+- openvibe-shared: v4.462.0
 - openvibe-publishing: v1.10.1
 <!-- versions:end -->

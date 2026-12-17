@@ -1,11 +1,10 @@
 'use strict';
 /**
- * OpenVibe.Wiki's AI editor (12-15, the owner: "make it so anything not offered to search engines is offered and
- * indexable"). A page written or imported with AI is noindex until someone approves its text; nothing did, so every
- * such page stayed out of search. This sweep asks OpenVibe.AI's publishing.review_cited whether each page says what its
- * sources say, and records the verdict as an ai_editor review (service.recordAiEditorReview): an approval indexes the
- * page ("Checked by OpenVibe's AI editor"), a rejection keeps it noindex and waits for a person in Network's review
- * queue. It never writes text.
+ * OpenVibe.Wiki's AI editor checks whether published AI-assisted pages match their sources.
+ * Eligible pages can already be indexable before this optional review. The sweep records an
+ * ai_editor verdict (service.recordAiEditorReview): an approval adds "Checked by OpenVibe's AI
+ * editor" without bypassing the other index gates; a rejection sets a hold and can enter
+ * Network's review queue. It never writes text.
  *
  * The sources are the published revision's citations with their quoted text, or, for a file in one of OpenVibers' own
  * GitHub repositories (the OpenVibe wiki's READMEs), the whole file at that commit: the first sweep (12-15) rejected

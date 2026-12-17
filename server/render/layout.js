@@ -34,7 +34,16 @@ const NAV_LINKS = [
     { label: 'Recent changes', href: '/recent' },
     { label: 'Search', href: '/search' },
 ];
-const FOOTER = { service: 'wiki', variant: 'full', mount: '#ov-footer', brandName: SITE_NAME, updates: '/updates' };
+const FOOTER = {
+    service: 'wiki', variant: 'full', mount: '#ov-footer', brandName: SITE_NAME, updates: '/updates',
+    links: [{ heading: 'Wiki', items: [
+        { name: 'Recent changes', url: '/recent' },
+        { name: 'Search', url: '/search' },
+        { name: 'Vibe a wiki', url: '/vibe' },
+        { name: 'Developer API & llms.txt', url: '/llms.txt' },
+        { name: 'Source code', url: 'https://github.com/OpenVibers/OpenVibe.Wiki' },
+    ] }],
+};
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const BLOCKS_CSS = require.resolve('openvibe-publishing/blocks.css');
 
@@ -115,6 +124,8 @@ function renderPage(o) {
         decision: o.decision,
         robots: o.robots,
         type: o.ogType || 'website',
+        image: o.ogImage || undefined,
+        imageAlt: o.imageAlt || undefined,
         jsonLd: [].concat(o.jsonLd || []),
         feeds,
         navbar: navConfig(o, config),

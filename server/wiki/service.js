@@ -423,7 +423,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         const decision = rev && state === 'published' ? decideWith(space, page, rev, cites, await reviews.latest(page.id, rev.number)) : null;
         const doc = await sequencer.stamp(db, hooks.buildIndexDocument({
             owner: 'wiki', type: 'page', id: page.id, revision: 0, state, visibility: GATE_VIS[eff],
-            // Not listable (e.g. unreviewed generated text): never in Search, like members/private pages.
+            // Not listable (e.g. a review hold): never in Search, like members/private pages.
             deleted: eff !== 'public' || !decision || !decision.listable,
             canonicalUrl: pageUrl(space, page), title: rev ? rev.fields.title : page.title,
             summary: rev ? (rev.fields.summary || ssr.markdownToText(rev.content, 300)) : null,
@@ -811,9 +811,9 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          * like one made by hand (same slug rule, sanitising renderer at view time, [[link]] and
          * citation records, wiki.revision.created, the importer watching it), as a draft unless the
          * bundle says publish (then the usual publication events and Search documents follow).
-         * Authorship is `imported` with the importer as the accountable person; an AI-assisted bundle
-         * stays noindex until a person reviews each page. Existing slugs: "fail" (409, nothing
-         * imported) or "skip" (left alone, reported).
+         * Authorship is `imported` with the importer as the accountable person. AI-assisted imports
+         * are disclosed and follow the same source and review gates. Existing slugs: "fail" (409,
+         * nothing imported) or "skip" (left alone, reported).
          */
         async importPages(spaceIdOrSlug, bundle, actor) {
             await roles(actor);
@@ -1131,13 +1131,14 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const offered = headNumber && headNumber > n ? await revisions.get(page.id, headNumber) : null;
             const rec = rev.meta.authorship || null;
             const review = reviewKind.latestOf(kindws);
-            const facts = gateFactsWith(space, page, rev, cites.length, review);
-            const decision = page.state === 'published' && n === page.published_revision
-                ? seo.evaluate(facts, { policy, now: now() })
-                : seo.evaluate({ ...facts, state: page.state === 'published' ? 'draft' : page.state }, { policy, now: now() });
+            const isPublishedRevision = n === page.published_revision && page.state === 'published';
+            // Use the same explicit-review and provenance gates as Search and the review API.
+            // Even with a published page, a different revision is a preview, never a crawl target.
+            const gatePage = !isPublishedRevision && page.state === 'published' ? { ...page, state: 'draft' } : page;
+            const decision = decideWith(space, gatePage, rev, cites, review);
             return {
                 space, page, revision: rev, decision, canEdit, canManage: access.canManage(space, actor),
-                isPublishedRevision: n === page.published_revision && page.state === 'published',
+                isPublishedRevision,
                 authorship: rec, review, reviews: kindws, labels: reviewKind.labelsFor(kindws),
                 disclosure: rec ? disclosureFor(rec, kindws) : null,
                 needsReview: !!rec && aiAssistedImport(rec) && !reviewKind.isPersonReview(kindws.person),
@@ -1525,7 +1526,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         /**
          * Re-send Search whatever differs from what it was last sent, for every page (idempotent: the
          * sequencer sends nothing for an unchanged document). Run at boot, so a rule change — e.g.
-         * AI-assisted imports becoming noindex until reviewed — reaches Search for rows written earlier.
+         * a change to review or source eligibility — reaches Search for rows written earlier.
          */
         async reconcileIndex() {
             return await tx(async () => {
