@@ -140,7 +140,7 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         assert.strictEqual(r.status, 201);
         r = await H.req(h, 'GET', '/w/bakery/barley');
         assert.ok(r.text.includes('<meta name="robots" content="noindex, nofollow">'));
-        assert.ok(r.text.includes('Not yet reviewed by a person'));
+        assert.ok(!r.text.includes('wk-ai') && !r.text.includes('wk-review'), 'no provenance or review text in the page head');
 
         // The form (no JavaScript): owners only, same validation, same all-or-nothing.
         const cookie = H.cookieFor(tokOwner);
