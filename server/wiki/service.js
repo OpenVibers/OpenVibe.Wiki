@@ -59,16 +59,15 @@ function proposalIdNew(t) { return `prp_${ulid(t)}`; }
 function toIso(ms) { return ms == null ? null : new Date(ms).toISOString(); }
 
 /**
- * An imported revision whose text was produced with AI assistance (the seed) is generated content:
- * it needs a person's review before it may be indexed, exactly like AI output. Rows written before
- * the explicit flag existed are recognised by their import label.
+ * An imported revision produced with AI assistance (the seed) follows the same editorial policy
+ * as other AI text. Rows written before the flag existed are recognised by their import label.
  */
 function aiAssistedImport(rec) {
     if (!rec || rec.mode !== 'imported' || !rec.importedFrom) return false;
     return rec.importedFrom.aiAssisted === true || /AI assistance/i.test(String(rec.importedFrom.label || ''));
 }
 
-/** Gate facts for a revision's authorship: AI-assisted imports count as AI output until reviewed. */
+/** Gate facts for a revision's authorship: keep AI-assisted import provenance and review state. */
 function authorshipGateFacts(rec, review) {
     const out = { authorship: { mode: aiAssistedImport(rec) ? 'ai' : rec.mode, reviewed: reviewKind.approved(review) } };
     if (rec.stubProvider) out.stubProvider = true;
@@ -390,12 +389,17 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             ...(rec ? authorshipGateFacts(rec, review) : {}),
         };
     }
-    async function gateFacts(space, page, rev) {
+    // No review is needed by default. An explicit Needs changes decision is not the absence of a review:
+    // keep that revision's AI text held until someone accepts it.
+    const reviewRequired = (review) => review?.decision === 'rejected';
+    const decideWith = (space, page, rev, cites, review) => seo.evaluate(gateFactsWith(space, page, rev, cites.length, review), {
+        policy: reviewRequired(review) ? { ...policy, requireAiReview: true } : policy,
+        now: now(),
+    });
+    async function decide(space, page, rev) {
         const [cites, review] = await Promise.all([citations.forRevision(page.id, rev.number), reviews.latest(page.id, rev.number)]);
-        return gateFactsWith(space, page, rev, cites.length, review);
+        return decideWith(space, page, rev, cites, review);
     }
-    const decideWith = (space, page, rev, cites, review) => seo.evaluate(gateFactsWith(space, page, rev, cites.length, review), { policy, now: now() });
-    async function decide(space, page, rev) { return seo.evaluate(await gateFacts(space, page, rev), { policy, now: now() }); }
 
     async function snapshot(page) {
         if (!page) return null;
@@ -549,9 +553,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         if (!rev) fail(404, 'revision.not_found', `No revision ${revisionNumber}`);
         const rec = rev.meta.authorship;
         if (rec) {
+            // A Proposal is a separate approval workflow. Publishing directly must not expose a
+            // still-pending or rejected revision that the readers' history refuses to serve.
+            const proposal = rec.mode === 'ai' ? await q.proposalByRev.get(page.id, revisionNumber) : null;
+            if (proposal && proposal.status !== 'approved') fail(409, 'proposal.approval_required', 'Approve this proposal before publishing its revision');
             const review = await reviews.latest(page.id, revisionNumber);
-            if (authorship.needsReview(rec) && !reviewKind.approved(review)) {
-                fail(409, rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider', 'AI-generated revisions are published only after a person or the AI editor approves them');
+            if (authorship.needsReview(rec, { requireAiReview: reviewRequired(review) }) && !reviewKind.approved(review)) {
+                fail(409, rec.stubProvider ? 'stub_provider' : 'ai_generated_unreviewed', 'This revision needs an approving review before publication');
             }
         }
         const b = await before(page);
@@ -1262,8 +1270,8 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         async publishedPublic() { return await expandPublished(await q.allPublishedPublic.all()); },
 
         /**
-         * Published, public pages whose text nobody has approved yet: AI-assisted imports and
-         * AI-generated revisions held noindex by the gate. Only pages this actor may review.
+         * Published, public pages held by a review reason, not every unreviewed AI-assisted page.
+         * Only pages this actor may review.
          * Oldest first, with the gate's own reason codes and words for each.
          *
          * An ai_editor approval publishes the page, so it leaves the queue; an ai_editor rejection
@@ -1276,7 +1284,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             for (const x of await expandPublished(await q.allPublishedPublic.all())) {
                 if (!access.canEdit(x.space, actor)) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
-                if (!rec || !(aiAssistedImport(rec) || authorship.needsReview(rec))) continue;
+                if (!rec || !x.decision.codes.some((c) => c === 'ai_generated_unreviewed' || c === 'stub_provider')) continue;
                 if (x.reviews.person) continue;   // a person's decision, approved or rejected, has been made for this revision
                 const ai = x.reviews.ai_editor;
                 if (ai && ai.decision === 'approved') continue;   // the AI editor approved it: published and indexable
@@ -1308,7 +1316,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             rows.sort((a, b) => (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
             for (const x of rows) {
                 const rec = x.rev.meta && x.rev.meta.authorship;
-                if (!rec || !(aiAssistedImport(rec) || authorship.needsReview(rec))) continue;
+                if (!rec || !(rec.mode === 'ai' || aiAssistedImport(rec) || rec.stubProvider)) continue;
                 if (x.reviews.person) continue;
                 // An AI editor's rejection is looked at again after REVIEW_AGAIN_MS (better sources, a better model);
                 // its approval stands.
