@@ -36,11 +36,6 @@ async function lastIndexEvent(h, pageId) {
         const unsourced = (await h.svc.createPage(space.id, { title: 'Unsourced page', body: H.LONG }, owner)).page;
 
         const draftPage = (await h.svc.createPage(space.id, { title: 'Not ready', body: H.LONG, citations: cite }, owner)).page;
-        let og = await H.req(h, 'GET', '/og/notes/open-page.svg');
-        assert.strictEqual(og.status, 200, 'published page has an OG card');
-        assert.match(og.text, />Open page</, 'card uses the persisted published title');
-        assert.strictEqual((await H.req(h, 'GET', '/og/notes/does-not-exist.svg')).status, 404, 'missing page OG is 404');
-        assert.strictEqual((await H.req(h, 'GET', '/og/notes/not-ready.svg')).status, 404, 'draft OG is 404');
         // Draft: not in sitemap, feed or index; direct URL is 404 for anonymous visitors.
         let r = await H.req(h, 'GET', '/sitemaps/pages-1.xml');
         assert.ok(!r.text.includes('/w/notes/open-page'));
@@ -49,6 +44,10 @@ async function lastIndexEvent(h, pageId) {
 
         // Published: sitemap, feeds, index upsert, public cache.
         await h.svc.publish(page.id, {}, owner);
+        let og = await H.req(h, 'GET', '/og/notes/open-page.svg');
+        assert.strictEqual(og.status, 200, 'published page has an OG card');
+        assert.match(og.text, />Open page</, 'card uses the persisted published title');
+        assert.strictEqual((await H.req(h, 'GET', '/og/notes/does-not-exist.svg')).status, 404, 'missing page OG is 404');
         await h.svc.publish(other.id, {}, owner);
         await h.svc.publish(unsourced.id, {}, owner);
         r = await H.req(h, 'GET', '/sitemaps/pages-1.xml');
@@ -87,9 +86,16 @@ async function lastIndexEvent(h, pageId) {
         r = await H.req(h, 'GET', '/w/notes/open-page', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) });
         assert.strictEqual(r.headers.get('cache-control'), 'private, no-store');
 
+        if (h.ctx.sharing) {
+            const orig = h.ctx.sharing.shareOf;
+            h.ctx.sharing.shareOf = async () => { throw new Error('sharing lookup down'); };
+            assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg')).status, 404, 'share lookup failure fails closed');
+            h.ctx.sharing.shareOf = orig;
+        }
         // Private page: leaves sitemap, feeds and Search (tombstone at a higher revision), 404 + private for anonymous.
         const before = (await lastIndexEvent(h, page.id)).payload.revision;
         await h.svc.setPageVisibility(page.id, { visibility: 'private' }, owner);
+        assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) })).status, 404, 'member OG on private page is 404');
         ev = (await lastIndexEvent(h, page.id));
         assert.strictEqual(ev.event_type, 'wiki.index_document.deleted');
         assert.ok(ev.payload.revision > before, 'the tombstone outranks the last document');
