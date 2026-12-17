@@ -422,11 +422,14 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         };
     }
 
-    router.get(/^\/og\/([^/]+)\/([^/.]+)\.svg$/, (req, res) => {
-        const title = String(req.params[1] || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    router.get(/^\/og\/([^/]+)\/([^/.]+)\.svg$/, wrap(async (req, res) => {
+        const space = await svc.findSpace(req.params[0]);
+        const page = space && !space.deleted_at ? await svc.findPage(space.id, req.params[1]) : null;
+        if (!page || page.state !== 'published' || !svc.access.canReadPage(space, page, req.actor)) return notFound(req, res);
+        const title = page.title || String(req.params[1] || '').replace(/-/g, ' ');
         const xml = (v) => String(v).replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
         res.type('image/svg+xml').set('Cache-Control', 'public, max-age=300').send(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#0b1220"/><text x="72" y="120" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="38" font-weight="700">OpenVibe.Wiki</text><text x="72" y="300" fill="#fff" font-family="system-ui,sans-serif" font-size="64" font-weight="800">${xml(title)}</text><text x="72" y="560" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="30">openvibe.wiki</text></svg>`);
-    });
+    }));
 
     router.get('/w/:space/:slug', wrap(async (req, res) => {
         const json = /\.json$/.test(req.params.slug);
