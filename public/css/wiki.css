@@ -293,5 +293,5 @@ main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap
 }
 
 /* Task 182 UI note #2457: history controls and breadcrumbs are touch-sized. */
-.wk-history input[type="radio"] { min-width: 22px; min-height: 22px; }
+.wk-history input[type="radio"] { min-width: 44px; min-height: 44px; }
 .wk-history td a, .wk-history td button, .ov-breadcrumbs a { display: inline-flex; align-items: center; min-height: 44px; }
