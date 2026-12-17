@@ -92,8 +92,11 @@ function renderPage(o) {
     const canonical = `${config.baseUrl}${path}`;
     // A page with a twin names it; an editing surface, a private wiki and an error page have no twin.
     const hasTwin = TWIN_PATH_RE.test(path) && !(o.robots && /noindex/i.test(o.robots));
+    const feedLinks = o.feeds === false ? '' : [
+        seo.feedLinkTags({ rss: '/feed.xml', title: `${SITE_NAME}: recent changes (RSS)` }),
+        seo.feedLinkTags({ atom: '/feed.atom', title: `${SITE_NAME}: recent changes (Atom)` }),
+    ].join('\n');
     const feeds = o.feeds === false ? [] : [
-        { type: 'atom', title: `${SITE_NAME}: recent changes (Atom)`, href: '/feed.atom' },
         { type: 'json', title: `${SITE_NAME}: recent changes (JSON Feed)`, href: '/feed.json' },
     ];
     const actor = o.actor || { kind: 'anonymous' };
@@ -128,7 +131,7 @@ function renderPage(o) {
         header: `<header class="wk-bar"><noscript><a class="wk-brand" href="/">${SITE_NAME}</a></noscript><form class="wk-search" action="/search" method="get" role="search"${searchItemsAttr(o.searchItems)}><label for="wk-q" class="wk-sr">Search the wiki</label><input id="wk-q" name="q" type="search" placeholder="Search the wiki" value="${esc(o.query || '')}" data-ov-trending="off"><button type="submit">Search</button></form><noscript><span class="wk-account">${who}</span></noscript></header>`,
         body: o.body,
         // The page names its Markdown twin (openvibe-shared/agent-layer) and the site's llms.txt.
-        head: [o.blocksCss ? `<link rel="stylesheet" href="${asset('css/blocks.css')}">\n<link rel="stylesheet" href="${asset('css/wiki.css')}">` : '', ...(o.blocksCss ? (o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(serve.url(name))}">`) : []), hasTwin ? seo.linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).head : '', o.head].filter(Boolean).join('\n'),
+        head: [feedLinks, o.blocksCss ? `<link rel="stylesheet" href="${asset('css/blocks.css')}">\n<link rel="stylesheet" href="${asset('css/wiki.css')}">` : '', ...(o.blocksCss ? (o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(serve.url(name))}">`) : []), hasTwin ? seo.linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).head : '', o.head].filter(Boolean).join('\n'),
     });
 }
 
