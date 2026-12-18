@@ -69,6 +69,8 @@ function load(env = process.env) {
         sourcesInternalUrl: trim(env.OV_SOURCES_INTERNAL_URL || ''),
         mediaInternalUrl: trim(env.OV_MEDIA_INTERNAL_URL || ''),
         mediaPublicUrl: trim(env.OV_MEDIA_URL || 'https://openvibe.media'),
+        // Owner real Wiki view counts stay off until Media's svc:wiki gate (direct + mixed-service reads) is deployed.
+        viewsReal: env.WIKI_VIEWS_REAL === '1',
         // Media namespace (app) Wiki's attachments live in, checked with media.object.read.
         mediaApp: env.WIKI_MEDIA_APP || 'wiki',
         // OpenVibe.Pics' public gallery: the licensed pictures the wiki's image task tries after Commons and Openverse.
