@@ -134,7 +134,7 @@ const H = require('./helpers');
         const ed = await H.req(h, 'GET', `/w/garden/tomatoes?rev=${n}`, { cookie: H.cookieFor(tok(editor)) });
         assert.strictEqual(ed.status, 200);
         assert.ok(ed.text.includes('AI proposal waiting for a person'));
-        assert.ok(!ed.text.includes('wk-review'), 'no review badge in the page head');
+        assert.ok(ed.text.includes('Not yet reviewed by a person') && ed.text.includes('wk-review-footer'), 'the unreviewed state is in the footer');
         // A service cannot approve (reviews are by people); a viewer cannot either.
         r = await H.req(h, 'POST', `/api/v1/proposals/${prop.id}/review`, { token: H.serviceToken({ client: 'ai', cap: ['wiki.revision.publish'] }), body: { decision: 'approved' } });
         assert.strictEqual(r.status, 403);
@@ -146,7 +146,7 @@ const H = require('./helpers');
         const shown = await H.req(h, 'GET', '/w/garden/tomatoes');
         assert.ok(shown.text.includes('Proposed by a workflow'));
         assert.ok(shown.text.includes('AI-generated') && shown.text.includes('wk-ai-footer'), 'the AI authorship disclosure stays in the revision footer');
-        assert.ok(!shown.text.includes('wk-review'), 'the page-head review badge is removed');
+        assert.ok(shown.text.includes('Reviewed by a person') && shown.text.includes('wk-review-footer'), 'the review status moves to the footer');
         const doc = (await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted' && e.subject.id === pageId).pop().payload;
         assert.strictEqual(doc.authorship, 'ai_generated');
         assert.ok(doc.provenance.some((p) => p.service === 'ai' && p.type === 'run' && p.id === 'run_01'));

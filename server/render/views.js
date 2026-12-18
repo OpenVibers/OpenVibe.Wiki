@@ -461,6 +461,19 @@ function pageCrumbTitle(space, page, title = page.title) {
     return space && space.name && title === space.name ? `${title} article` : title;
 }
 
+function reviewBadge(v) {
+    const kinds = v.reviews || { person: v.review || null, ai_editor: null };
+    const ai = !!(v.authorship && v.authorship.mode && v.authorship.mode !== 'human');
+    const badges = [];
+    if (reviewKind.isPersonReview(kinds.person)) {
+        const r = kinds.person;
+        badges.push(html`Reviewed by a person${r.reviewedAt ? html` ${t(r.reviewedAt)}` : ''}`);
+    }
+    if (reviewKind.isAiEditorReview(kinds.ai_editor)) badges.push(html`Checked by OpenVibe's AI editor ${t(kinds.ai_editor.reviewedAt)}`);
+    if (!badges.length && ai) badges.push(html`Not yet reviewed by a person`);
+    return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}<span class="wk-review">${b}</span>`)}</span></p>` : '';
+}
+
 function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
@@ -497,6 +510,7 @@ ${v.children.length ? html`<section><h2>Subpages</h2><ul>${v.children.map((c) =>
 ${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.map((b) => html`<li><a href="${wpath(b.space, b.page)}">${b.page.title}</a>${b.space.id !== space.id ? html` <span class="wk-muted">(${b.space.name})</span>` : ''}</li>`)}</ul></section>` : ''}
 <footer class="wk-meta"><p>Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
 ${v.disclosure ? html`<p class="wk-ai wk-ai-footer" role="note"><strong>${v.disclosure.short}.</strong> ${v.disclosure.long}</p>` : ''}
+${reviewBadge(v)}
 ${actor && actor.subject ? html`<form method="post" action="${base}/watch" class="wk-inline"><input type="hidden" name="on" value="${v.watching ? '0' : '1'}"><button type="submit">${v.watching ? 'Stop watching' : 'Watch this page'}</button></form>` : ''}</footer>
 </article>
 ${raw(discussionHtml(discussion, { space, page, actor }))}${relatedPlace(space, page)}`;
