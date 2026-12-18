@@ -17,6 +17,7 @@ const ssr = require('openvibe-publishing/ssr');
 const sharedSeo = require('openvibe-shared/seo');
 const cache = require('openvibe-shared/cache-policy');
 const { AI_SUMMARY } = require('../render/layout');
+const agentDescriptor = require('../agent-descriptor');
 
 const PER_SITEMAP = 45000;
 // /llms-full.txt is Wiki, so it can be large: the cap must hold, and a page contributes an excerpt
@@ -71,11 +72,19 @@ curl -fsS -H "Accept: text/markdown" "${origin}/" | head -20
         ].join('\n'));
     });
 
-    router.get('/.well-known/mcp.json', (_req, res) => {
-        setCache(res, 3600).type('application/json').send(JSON.stringify({ name: 'OpenVibe.Wiki', description: 'Public wikis with full revision history and cited sources.', url: origin, mcpServers: { openvibe: { url: 'https://connect.openvibe.network/mcp', transport: 'streamable-http' } } }));
-    });
+    // Keep the JSON card and its alias in the Shared agent router. This additive
+    // Markdown entry names the same endpoint as the public agent descriptor.
     router.get('/.well-known/mcp.md', (_req, res) => {
-        setCache(res, 3600).type('text/markdown').send(['# OpenVibe.Wiki and MCP', '', 'Public wiki pages, revision history and cited sources are readable at ' + origin + '.', 'OpenVibe Connect exposes MCP over streamable HTTP at https://connect.openvibe.network/mcp.', 'Every public page also has a Markdown twin at the same address plus ".md".'].join('\n'));
+        const { name, mcp } = agentDescriptor;
+        setCache(res, 3600).type('text/markdown').send([
+            `# ${name} and MCP`,
+            '',
+            `Public wiki pages, revision history and cited sources are readable at ${origin}.`,
+            `The OpenVibe MCP server is <${mcp.url}> (${mcp.transport}).`,
+            `See the [MCP JSON discovery card](${origin}/.well-known/mcp.json).`,
+            'Every public page also has a Markdown twin at the same address plus ".md".',
+            '',
+        ].join('\n'));
     });
 
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
