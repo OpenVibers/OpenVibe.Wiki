@@ -47,7 +47,7 @@ const { createFrameGroups } = require('./frame-groups');
 // What the home says in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
 
-function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }) }) {
+function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }), pageViews = null }) {
     const router = express.Router();
     const form = express.urlencoded({ extended: false, limit: '600kb' });
     router.use(actorMiddleware(viewers, { services: false }));
@@ -459,9 +459,12 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
             infoboxTargets.set(x.value, content.parseTarget(x.value, space.slug) || { space: space.slug, slug: '-', title: x.value });
         }
         await Promise.all([...infoboxTargets].map(async ([value, target]) => infoboxLinks.set(value, await svc.resolveLink(target, req.actor))));
-        const [bodyHtml, discussion] = await Promise.all([
+        const [bodyHtml, discussion, pv] = await Promise.all([
             svc.renderRevision(space, v.revision, req.actor),
             v.isPublishedRevision ? await discussionFor(space, page, req.actor, req.ip) : { state: 'not_public' },
+            open && v.isPublishedRevision && pageViews
+                ? pageViews.decorate(page, space, req.actor && req.actor.subject).catch(() => null)
+                : null,
         ]);
         const url = svc.pageUrl(space, page);
         const crumbsLd = [{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }, { name: v.revision.fields.title, url }];
@@ -477,8 +480,8 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
             seo.structuredData.breadcrumbs(crumbsLd),
         ].filter(Boolean) : null;
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
-        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null }), {
-            decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true,
+        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv }), {
+            decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewScripts: !!pv,
             ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
             searchItems: await searchItemsFor(space, page, req.actor),
         });

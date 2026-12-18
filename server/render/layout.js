@@ -142,7 +142,11 @@ function renderPage(o) {
         header: `<header class="wk-bar"><noscript><a class="wk-brand" href="/">${SITE_NAME}</a></noscript><form class="wk-search" action="/search" method="get" role="search"${searchItemsAttr(o.searchItems)}><label for="wk-q" class="wk-sr">Search the wiki</label><input id="wk-q" name="q" type="search" placeholder="Search the wiki" value="${esc(o.query || '')}" data-ov-trending="off"><button type="submit">Search</button></form><noscript><span class="wk-account">${who}</span></noscript></header>`,
         body: o.body,
         // The page names its Markdown twin (openvibe-shared/agent-layer) and the site's llms.txt.
-        head: [feedLinks, o.blocksCss ? `<link rel="stylesheet" href="${asset('css/blocks.css')}">\n<link rel="stylesheet" href="${asset('css/wiki.css')}">` : '', ...(o.blocksCss ? (o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(serve.url(name))}">`) : []), hasTwin ? seo.linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).head : '', o.head].filter(Boolean).join('\n'),
+        head: [feedLinks,
+            o.viewScripts ? `<script src="${serve.url('ov-views.js')}" defer></script>\n<script src="${asset('js/wiki-views.js')}" defer></script>` : '',
+            o.blocksCss ? `<link rel="stylesheet" href="${asset('css/blocks.css')}">\n<link rel="stylesheet" href="${asset('css/wiki.css')}">` : '',
+            ...(o.blocksCss ? (o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(serve.url(name))}">`) : []),
+            hasTwin ? seo.linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).head : '', o.head].filter(Boolean).join('\n'),
     });
 }
 

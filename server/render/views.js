@@ -15,6 +15,7 @@ const reviewKind = require('../wiki/review-kind');
 const { html, raw } = ssr;
 const t = (v) => raw(ssr.timeTag(v));
 const e = encodeURIComponent;
+const attrJson = (v) => String(JSON.stringify(v)).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;');
 /** A chip's id: the name, safe to put in an id. */
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const VIS_LABEL = { public: 'Public', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members)', private: 'Private (people with a role in this wiki)' };
@@ -474,10 +475,12 @@ function reviewBadge(v) {
     return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span></p>` : '';
 }
 
-function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null }) {
+function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null, pageViews = null }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
+    const viewAttr = pageViews ? raw(` data-wk-open-ref='${attrJson(pageViews.ref)}'`) : '';
+    const viewMeta = pageViews ? html`<span class="wk-views" data-wk-view-count data-wk-ref='${raw(attrJson(pageViews.ref))}' data-wk-owner="${pageViews.owner ? '1' : '0'}"${pageViews.views != null ? raw(` data-wk-views="${String(pageViews.views)}"`) : ''}${pageViews.real ? raw(` data-wk-real-counts='${attrJson(pageViews.real)}'`) : ''}>${pageViews.views != null ? `${Number(pageViews.views).toLocaleString('en-US')} view${Number(pageViews.views) === 1 ? '' : 's'}` : ''}</span> · ` : null;
     const trail = [{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }];
     if (v.parent) trail.push({ name: pageCrumbTitle(space, v.parent), url: wpath(space, v.parent) });
     trail.push({ name: pageCrumbTitle(space, page, rev.fields.title || page.title) });
@@ -499,7 +502,7 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
         if (site) actions[0] = html`${actions[0]} <button data-ov-save data-site="${site}" data-kind="page" data-id="${String(page.id)}" data-title="${title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`;
     }
     return html`${crumbs(trail)}
-<article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}">
+<article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}"${viewAttr}>
 <header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a) => html`<span class="wk-act">${a}</span>`)}</nav></header>
 ${banners}
 ${raw(infoboxHtml(v.infobox, resolve, outRel(space), { media: (id) => { const a = v.attachments.find((x) => x.mediaId === id); return a && mediaUrl ? figureHtml(a, { urlFor: mediaUrl, unavailableText: UNAVAILABLE[a.brokenReason] || UNAVAILABLE.not_found }) : null; } }))}
@@ -508,7 +511,7 @@ ${raw(mediaHtml(v.attachments, mediaUrl, new Set([...mediaRefs(v.revision.conten
 ${raw(citationsHtml(v.citations, `${base}/sources${v.isPublishedRevision ? '' : `?rev=${rev.number}`}`, outRel(space)))}
 ${v.children.length ? html`<section><h2>Subpages</h2><ul>${v.children.map((c) => html`<li><a href="${wpath(space, c)}">${c.title}</a></li>`)}</ul></section>` : ''}
 ${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.map((b) => html`<li><a href="${wpath(b.space, b.page)}">${b.page.title}</a>${b.space.id !== space.id ? html` <span class="wk-muted">(${b.space.name})</span>` : ''}</li>`)}</ul></section>` : ''}
-<footer class="wk-meta"><p>Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
+<footer class="wk-meta"><p>${viewMeta || ''}Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
 ${v.disclosure ? html`<p class="wk-ai wk-ai-footer" role="note"><strong>${v.disclosure.short}.</strong> ${v.disclosure.long}</p>` : ''}
 ${reviewBadge(v)}
 ${actor && actor.subject ? html`<form method="post" action="${base}/watch" class="wk-inline"><input type="hidden" name="on" value="${v.watching ? '0' : '1'}"><button type="submit">${v.watching ? 'Stop watching' : 'Watch this page'}</button></form>` : ''}</footer>

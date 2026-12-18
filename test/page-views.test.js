@@ -1,0 +1,105 @@
+'use strict';
+/**
+ * OpenVibe.Wiki page views: public counts from Media's view store (cached 60 s), real numbers only for the wiki owner,
+ * shared browser client open tracking and the server count element on published public articles.
+ */
+const assert = require('assert');
+const H = require('./helpers');
+
+const REPLY = {
+    counts: {
+        crew: { views: 17, real: { people: 5, watched: 12, engaged: 3, completed: 1, watch_seconds: 60, avg_watch_seconds: 12, click_through: 0.5, bot_share: 0, by_site: [{ site: 'wiki', views: 17, watched: 12 }] } },
+    },
+};
+
+(async () => {
+    const calls = [];
+    let mediaUp = true;
+    let pageId = null;
+    const fetch = async (url, init = {}) => {
+        const u = new URL(String(url));
+        calls.push({ url: u.toString(), headers: init.headers || {} });
+        if (u.host === 'media.test' && u.pathname === '/api/v1/views/counts') {
+            if (!mediaUp) throw new Error('media down');
+            if (u.searchParams.get('real') === '1') {
+                assert.strictEqual(String((init.headers || {}).Authorization || ''), 'Bearer stub-token', 'real reads use Wiki service auth');
+                return new Response(JSON.stringify({ counts: { views: 17, real: REPLY.counts.crew.real } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            const refs = JSON.parse(u.searchParams.get('refs') || '[]');
+            const counts = {};
+            for (const ref of refs) if (ref.id === pageId) counts[`${ref.service}:${ref.kind}:${ref.id}`] = { views: 17, peak_concurrent: 2 };
+            return new Response(JSON.stringify({ counts }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        throw new Error(`unexpected outbound fetch ${url}`);
+    };
+    const h = await H.boot({ env: { OV_MEDIA_INTERNAL_URL: 'http://media.test' }, fetch });
+    const alice = { kind: 'user', subject: H.subject(), staff: false };
+    const bob = { kind: 'user', subject: H.subject(), staff: false };
+    try {
+        const space = await h.svc.createSpace({ name: 'Views', slug: 'views', visibility: 'public' }, alice);
+        const made = await h.svc.createPage(space.id, { title: 'Viewed page', body: `This page is read by people. ${H.LONG}` }, alice);
+        pageId = made.page.id;
+        await h.svc.publish(made.page.id, { revision: made.revision.number }, alice);
+        await h.svc.publish(made.page.id, { revision: made.revision.number }, alice).catch(() => {});
+
+        // Anonymous reader: public cached count, open ref, scripts, and Media count fetch (no real=1).
+        calls.length = 0;
+        let r = await H.req(h, 'GET', '/w/views/viewed-page');
+        assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+        assert.ok(r.text.includes(`data-wk-open-ref='{"service":"wiki","kind":"page","id":"${pageId}","site":"wiki","creator":"${alice.subject}"}'`), 'the article names its open view ref and creator');
+        assert.ok(r.text.includes('data-wk-view-count') && r.text.includes('data-wk-views="17"'), 'the server renders the public count');
+        assert.ok(r.text.includes('>17 views<'), 'the count reads plainly without JavaScript');
+        assert.ok(/<script src="\/shared\/ov-views\.js\?v=[0-9a-f]+" defer><\/script>/.test(r.text), 'the shared view client is loaded');
+        assert.ok(/<script src="\/js\/wiki-views\.js\?v=[0-9a-z]+" defer><\/script>/.test(r.text), 'the wiki view enhancer is loaded');
+        assert.match(r.headers.get('cache-control') || '', /^public, max-age=60/, 'anonymous public articles keep their public cache');
+        const pubCall = calls.find((c) => c.url.includes('/api/v1/views/counts'));
+        assert.ok(pubCall && pubCall.url.includes(encodeURIComponent('[{"service":"wiki","kind":"page","id":"' + pageId + '"}]')), 'public counts read the page ref');
+        assert.ok(!pubCall.url.includes('real=1'));
+        assert.strictEqual(pubCall.headers.Authorization, undefined, 'public count reads send no service token');
+        assert.ok(!calls.some((c) => c.url.includes('real=1')));
+
+        // The owner gets the real numbers (and a private response) through Wiki's service token.
+        calls.length = 0;
+        const ownerCookie = H.cookieFor(H.userToken({ subject: alice.subject, username: 'alice' }));
+        r = await H.req(h, 'GET', '/w/views/viewed-page', { cookie: ownerCookie });
+        assert.strictEqual(r.status, 200, r.text.slice(0, 300));
+        assert.match(r.headers.get('cache-control') || '', /private, no-store/, 'an owner view with real numbers is never publicly cached');
+        assert.ok(r.text.includes('data-wk-owner="1"'), 'the count is marked for the owner');
+        assert.ok(r.text.includes('data-wk-real-counts=\'') && r.text.includes('&quot;people&quot;'.replace(/&quot;/g, '"')), 'real numbers are embedded for the owner sheet');
+        const realCall = calls.find((c) => c.url.includes('real=1'));
+        assert.ok(realCall && realCall.url.includes(`service=wiki&kind=page&id=${encodeURIComponent(pageId)}&real=1`), 'real counts are read for the owner page');
+        assert.strictEqual(realCall.headers.Authorization, 'Bearer stub-token');
+
+        // Another signed-in person gets only the public count, with no real request.
+        calls.length = 0;
+        const bobCookie = H.cookieFor(H.userToken({ subject: bob.subject, username: 'bob' }));
+        r = await H.req(h, 'GET', '/w/views/viewed-page', { cookie: bobCookie });
+        assert.strictEqual(r.status, 200);
+        assert.match(r.headers.get('cache-control') || '', /private, no-store/);
+        assert.ok(r.text.includes('data-wk-views="17"'));
+        assert.ok(!r.text.includes('data-wk-owner="1"') && !r.text.includes('data-wk-real-counts'));
+        assert.ok(!calls.some((c) => c.url.includes('real=1')), 'real numbers are never fetched for a non-owner');
+
+        // A Media outage hides the server count but keeps the page, its open ref and script working.
+        const outageMade = await h.svc.createPage(space.id, { title: 'Outage page', body: `Outage page text. ${H.LONG}` }, alice);
+        await h.svc.publish(outageMade.page.id, { revision: outageMade.revision.number }, alice);
+        mediaUp = false;
+        calls.length = 0;
+        r = await H.req(h, 'GET', `/w/views/${outageMade.page.slug}`);
+        assert.strictEqual(r.status, 200);
+        assert.ok(r.text.includes('data-wk-open-ref=') && r.text.includes('data-wk-view-count'));
+        assert.ok(!r.text.includes('data-wk-views='), 'no invented count when Media is unreachable');
+        mediaUp = true;
+
+        // A draft page is not a public article: no view ref, count or tracking scripts.
+        const draft = await h.svc.createPage(space.id, { title: 'Draft page', body: `Draft text. ${H.LONG}` }, alice);
+        r = await H.req(h, 'GET', `/w/views/${draft.page.slug}`, { cookie: ownerCookie });
+        assert.strictEqual(r.status, 200);
+        assert.ok(!r.text.includes('data-wk-open-ref=') && !r.text.includes('data-wk-view-count'));
+        assert.ok(!r.text.includes('ov-views.js') && !r.text.includes('wiki-views.js'));
+
+        console.log('page-views: public counts, owner real numbers, cached reads, outage fallback and draft exclusion ok');
+    } finally {
+        await h.stop();
+    }
+})().catch((err) => { console.error(err); process.exit(1); });
