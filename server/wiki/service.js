@@ -59,16 +59,15 @@ function proposalIdNew(t) { return `prp_${ulid(t)}`; }
 function toIso(ms) { return ms == null ? null : new Date(ms).toISOString(); }
 
 /**
- * An imported revision whose text was produced with AI assistance (the seed) is generated content:
- * it needs a person's review before it may be indexed, exactly like AI output. Rows written before
- * the explicit flag existed are recognised by their import label.
+ * An imported revision produced with AI assistance (the seed) follows the same editorial policy
+ * as other AI text. Rows written before the flag existed are recognised by their import label.
  */
 function aiAssistedImport(rec) {
     if (!rec || rec.mode !== 'imported' || !rec.importedFrom) return false;
     return rec.importedFrom.aiAssisted === true || /AI assistance/i.test(String(rec.importedFrom.label || ''));
 }
 
-/** Gate facts for a revision's authorship: AI-assisted imports count as AI output until reviewed. */
+/** Gate facts for a revision's authorship: keep AI-assisted import provenance and review state. */
 function authorshipGateFacts(rec, review) {
     const out = { authorship: { mode: aiAssistedImport(rec) ? 'ai' : rec.mode, reviewed: reviewKind.approved(review) } };
     if (rec.stubProvider) out.stubProvider = true;
@@ -390,17 +389,16 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             ...(rec ? authorshipGateFacts(rec, review) : {}),
         };
     }
-    async function gateFacts(space, page, rev) {
+    // No review is needed by default. An explicit Needs changes decision is not the absence of a review:
+    // keep that revision's AI text held until someone accepts it.
+    const reviewRequired = (review) => review?.decision === 'rejected';
+    const decideWith = (space, page, rev, cites, review) => seo.evaluate(gateFactsWith(space, page, rev, cites.length, review), {
+        policy: reviewRequired(review) ? { ...policy, requireAiReview: true } : policy,
+        now: now(),
+    });
+    async function decide(space, page, rev) {
         const [cites, review] = await Promise.all([citations.forRevision(page.id, rev.number), reviews.latest(page.id, rev.number)]);
-        return gateFactsWith(space, page, rev, cites.length, review);
-    }
-    const decideWith = (space, page, rev, cites, review) => seo.evaluate(gateFactsWith(space, page, rev, cites.length, review), { policy, now: now() });
-    async function decide(space, page, rev) { return seo.evaluate(await gateFacts(space, page, rev), { policy, now: now() }); }
-
-    async function snapshot(page) {
-        if (!page) return null;
-        const space = await q.spaceById.get(page.space_id);
-        return { state: space.deleted_at ? 'deleted' : page.state, visibility: access.effectiveVisibility(space, page), revision: page.published_revision };
+        return decideWith(space, page, rev, cites, review);
     }
 
     /**
@@ -419,7 +417,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         const decision = rev && state === 'published' ? decideWith(space, page, rev, cites, await reviews.latest(page.id, rev.number)) : null;
         const doc = await sequencer.stamp(db, hooks.buildIndexDocument({
             owner: 'wiki', type: 'page', id: page.id, revision: 0, state, visibility: GATE_VIS[eff],
-            // Not listable (e.g. unreviewed generated text): never in Search, like members/private pages.
+            // Not listable (e.g. a review hold): never in Search, like members/private pages.
             deleted: eff !== 'public' || !decision || !decision.listable,
             canonicalUrl: pageUrl(space, page), title: rev ? rev.fields.title : page.title,
             summary: rev ? (rev.fields.summary || ssr.markdownToText(rev.content, 300)) : null,
@@ -454,18 +452,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             }));
             await notifyWatchers(space, page, action, page.published_revision, actor);
         }
-        // IndexNow (openvibe-shared/indexnow): tell the engines a public, indexable page appeared,
-        // changed or went away; never for drafts, private, members/VIP or noindex pages. The sitemap is
-        // pinged alongside the page. Only when the publication state moved or Search was sent something
-        // new (a noindex flip moves no state but does change the index), after the commit — a write that
-        // rolls back must not ping — and the module batches and debounces. The previous state's own gate
-        // reasons are not re-read (they are gone by now): a page that was public and published counts as
-        // indexable when it leaves, unless it is still flagged noindex.
-        if (indexnow && indexnow.enabled) {
-            const indexable = state === 'published' && eff === 'public' && !page.noindex && Boolean(decision && decision.indexable);
-            const wasIndexable = Boolean(before) && before.state === 'published' && before.visibility === 'public' && !page.noindex;
-            if ((action || indexChanged) && (indexable || wasIndexable)) {
-                const urls = [pageUrl(space, page), seo.canonicalUrl(origin, '/sitemap.xml')];
+        // Notify for an eligible canonical page, or ask engines to drop a URL that actually was
+        // eligible before. A published-but-held page was never nominated, even when it changes
+        // slug or is withdrawn. On removal do not use the new (potentially private) URL.
+        if (indexnow?.enabled && !page.noindex && (action || indexChanged)) {
+            const url = isPublic && decision?.indexable ? pageUrl(space, page) : before?.indexNowUrl;
+            if (url) {
+                const urls = [url, seo.canonicalUrl(origin, '/sitemap.xml')];
                 afterCommit(() => indexnow.pingSoon(urls));
             }
         }
@@ -473,8 +466,18 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
     }
 
     async function before(page) {
-        const s = await snapshot(page);
-        return s ? { ...s, indexRevision: await sequencer.current('wiki', 'page', page.id) } : null;
+        if (!page) return null;
+        const space = await q.spaceById.get(page.space_id);
+        const state = space.deleted_at ? 'deleted' : page.state;
+        const visibility = access.effectiveVisibility(space, page);
+        const revision = page.published_revision;
+        const indexRevision = await sequencer.current('wiki', 'page', page.id);
+        let indexNowUrl = null;
+        if (indexnow?.enabled && state === 'published' && visibility === 'public' && !page.noindex && revision) {
+            const rev = await revisions.get(page.id, revision);
+            if (rev && (await decide(space, page, rev)).indexable) indexNowUrl = pageUrl(space, page);
+        }
+        return { state, visibility, revision, indexRevision, indexNowUrl };
     }
 
     // ── Side tables written with each revision ───────────────
@@ -549,9 +552,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         if (!rev) fail(404, 'revision.not_found', `No revision ${revisionNumber}`);
         const rec = rev.meta.authorship;
         if (rec) {
+            // A Proposal is a separate approval workflow. Publishing directly must not expose a
+            // still-pending or rejected revision that the readers' history refuses to serve.
+            const proposal = rec.mode === 'ai' ? await q.proposalByRev.get(page.id, revisionNumber) : null;
+            if (proposal && proposal.status !== 'approved') fail(409, 'proposal.approval_required', 'Approve this proposal before publishing its revision');
             const review = await reviews.latest(page.id, revisionNumber);
-            if (authorship.needsReview(rec) && !reviewKind.approved(review)) {
-                fail(409, rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider', 'AI-generated revisions are published only after a person or the AI editor approves them');
+            if (authorship.needsReview(rec, { requireAiReview: reviewRequired(review) }) && !reviewKind.approved(review)) {
+                fail(409, rec.stubProvider ? 'stub_provider' : 'ai_generated_unreviewed', 'This revision needs an approving review before publication');
             }
         }
         const b = await before(page);
@@ -803,9 +810,9 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          * like one made by hand (same slug rule, sanitising renderer at view time, [[link]] and
          * citation records, wiki.revision.created, the importer watching it), as a draft unless the
          * bundle says publish (then the usual publication events and Search documents follow).
-         * Authorship is `imported` with the importer as the accountable person; an AI-assisted bundle
-         * stays noindex until a person reviews each page. Existing slugs: "fail" (409, nothing
-         * imported) or "skip" (left alone, reported).
+         * Authorship is `imported` with the importer as the accountable person. AI-assisted imports
+         * are disclosed and follow the same source and review gates. Existing slugs: "fail" (409,
+         * nothing imported) or "skip" (left alone, reported).
          */
         async importPages(spaceIdOrSlug, bundle, actor) {
             await roles(actor);
@@ -1123,13 +1130,14 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const offered = headNumber && headNumber > n ? await revisions.get(page.id, headNumber) : null;
             const rec = rev.meta.authorship || null;
             const review = reviewKind.latestOf(kindws);
-            const facts = gateFactsWith(space, page, rev, cites.length, review);
-            const decision = page.state === 'published' && n === page.published_revision
-                ? seo.evaluate(facts, { policy, now: now() })
-                : seo.evaluate({ ...facts, state: page.state === 'published' ? 'draft' : page.state }, { policy, now: now() });
+            const isPublishedRevision = n === page.published_revision && page.state === 'published';
+            // Use the same explicit-review and provenance gates as Search and the review API.
+            // Even with a published page, a different revision is a preview, never a crawl target.
+            const gatePage = !isPublishedRevision && page.state === 'published' ? { ...page, state: 'draft' } : page;
+            const decision = decideWith(space, gatePage, rev, cites, review);
             return {
                 space, page, revision: rev, decision, canEdit, canManage: access.canManage(space, actor),
-                isPublishedRevision: n === page.published_revision && page.state === 'published',
+                isPublishedRevision,
                 authorship: rec, review, reviews: kindws, labels: reviewKind.labelsFor(kindws),
                 disclosure: rec ? disclosureFor(rec, kindws) : null,
                 needsReview: !!rec && aiAssistedImport(rec) && !reviewKind.isPersonReview(kindws.person),
@@ -1262,8 +1270,8 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         async publishedPublic() { return await expandPublished(await q.allPublishedPublic.all()); },
 
         /**
-         * Published, public pages whose text nobody has approved yet: AI-assisted imports and
-         * AI-generated revisions held noindex by the gate. Only pages this actor may review.
+         * Published, public pages held by a review reason, not every unreviewed AI-assisted page.
+         * Only pages this actor may review.
          * Oldest first, with the gate's own reason codes and words for each.
          *
          * An ai_editor approval publishes the page, so it leaves the queue; an ai_editor rejection
@@ -1275,8 +1283,9 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const items = [];
             for (const x of await expandPublished(await q.allPublishedPublic.all())) {
                 if (!access.canEdit(x.space, actor)) continue;
+                if (x.decision && x.decision.indexable) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
-                if (!rec || !(aiAssistedImport(rec) || authorship.needsReview(rec))) continue;
+                if (!rec || !x.decision.codes.some((c) => c === 'ai_generated_unreviewed' || c === 'stub_provider')) continue;
                 if (x.reviews.person) continue;   // a person's decision, approved or rejected, has been made for this revision
                 const ai = x.reviews.ai_editor;
                 if (ai && ai.decision === 'approved') continue;   // the AI editor approved it: published and indexable
@@ -1308,7 +1317,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             rows.sort((a, b) => (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
             for (const x of rows) {
                 const rec = x.rev.meta && x.rev.meta.authorship;
-                if (!rec || !(aiAssistedImport(rec) || authorship.needsReview(rec))) continue;
+                if (!rec || !(rec.mode === 'ai' || aiAssistedImport(rec) || rec.stubProvider)) continue;
                 if (x.reviews.person) continue;
                 // An AI editor's rejection is looked at again after REVIEW_AGAIN_MS (better sources, a better model);
                 // its approval stands.
@@ -1517,7 +1526,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         /**
          * Re-send Search whatever differs from what it was last sent, for every page (idempotent: the
          * sequencer sends nothing for an unchanged document). Run at boot, so a rule change — e.g.
-         * AI-assisted imports becoming noindex until reviewed — reaches Search for rows written earlier.
+         * a change to review or source eligibility — reaches Search for rows written earlier.
          */
         async reconcileIndex() {
             return await tx(async () => {

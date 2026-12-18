@@ -30,6 +30,17 @@ function createMachine({ svc, config }) {
     const router = express.Router();
     const origin = config.baseUrl;
     const setCache = (res, s = 300) => res.set('Cache-Control', cache.htmlHeaders({ maxAge: s }));
+    const commandLine = () => `## Command line
+
+Public wiki JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${origin}/api/v1/spaces" | jq '.spaces | length'
+curl -fsS "${origin}/api/v1/spaces" | jq '.spaces[0] | {name, slug}'
+curl -fsS "${origin}/api/v1/search?q=Open" | jq '.results[0] | {title, slug}'
+curl -fsS -H "Accept: text/markdown" "${origin}/" | head -20
+\`\`\`
+`;
     const sendFeed = (req, res, type, xml) => {
         const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
         res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
@@ -170,7 +181,7 @@ function createMachine({ svc, config }) {
 
     router.get('/llms.txt', wrap(async (_req, res) => {
         const spaces = (await svc.listSpaces({ kind: 'anonymous' })).filter((s) => s.visibility === 'public');
-        setCache(res, 3600).type('text/plain').send(sharedSeo.llmsTxt({
+        const llms = sharedSeo.llmsTxt({
             name: 'OpenVibe.Wiki',
             summary: AI_SUMMARY,
             // AGT-5: own pages link their Markdown twins (openvibe-shared 4.108.0); ## Optional is what an agent may skip.
@@ -179,7 +190,11 @@ function createMachine({ svc, config }) {
             details: 'Every public page has a JSON representation at the same address plus ".json" (same content, same visibility rules). Revision history and diffs are public for public pages. AI-generated revisions are labelled and are published only after a person approves them.',
             sections: [
                 { title: 'Spaces', links: spaces.map((s) => ({ title: s.name, url: `${origin}${svc.spacePath(s)}`, note: s.description || '' })) },
-                { title: 'API', links: [{ title: 'OpenAPI 3.1 document', url: `${origin}/openapi.json`, note: 'every /api/v1 route, with its fields' }] },
+                { title: 'API', links: [
+                    { title: 'OpenAPI 3.1 document', url: `${origin}/openapi.json`, note: 'every /api/v1 route, with its fields' },
+                    { title: 'Agent descriptor', url: `${origin}/.well-known/agent.json`, note: 'API, OpenAPI, MCP and policy' },
+                    { title: 'MCP servers', url: `${origin}/.well-known/mcp.json`, note: 'the OpenVibe network MCP server' },
+                ] },
             ],
             optional: [
                 { title: 'Sitemap', url: `${origin}/sitemap.xml` },
@@ -187,8 +202,11 @@ function createMachine({ svc, config }) {
                 { title: 'Recent changes (Atom)', url: `${origin}/feed.atom` },
                 { title: 'Recent changes (JSON Feed)', url: `${origin}/feed.json` },
                 { title: 'Full text for language models', url: `${origin}/llms-full.txt` },
+                { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        setCache(res, 3600).type('text/plain').send(body);
     }));
 
     /**
@@ -219,7 +237,12 @@ function createMachine({ svc, config }) {
         }));
         setCache(res, 3600).type('text/plain').send(sharedSeo.llmsFull({
             site: 'OpenVibe.Wiki', summary: AI_SUMMARY, base: origin,
-            sections: [{ title: 'Wikis', pages: spaces }, { title: 'Pages', pages }], maxBytes: LLMS_MAX_BYTES,
+            sections: [
+                // Recipes first so the 512 KiB truncation drops pages, never the command line.
+                { title: 'Command line', pages: [{ title: 'curl and jq recipes', url: `${origin}/llms.txt`, text: commandLine().replace(/^## Command line\n\n/, '') }] },
+                { title: 'Wikis', pages: spaces },
+                { title: 'Pages', pages },
+            ], maxBytes: LLMS_MAX_BYTES,
         }));
     }));
 
