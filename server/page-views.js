@@ -23,6 +23,7 @@ const openRef = (page) => ({ ...pageRef(page), site: SERVICE });
 function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, now = () => Date.now(), ttlMs = TTL_MS } = {}) {
     // Server-side reads use the internal address only; without it the shared browser client still reads public counts.
     const base = String(config.mediaInternalUrl || '').replace(/\/+$/, '');
+    const realEnabled = config.viewsReal === true;
     const cache = new Map(); // key -> { at, views }
 
     /** Resolve a fetch/json promise within `ms`, aborting the request and returning null when the budget is spent. */
@@ -100,7 +101,7 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
      * service (paired Media #696), and this server asks only after verifying the signed-in viewer is the wiki owner
      * from the database. Deploy Media's gate before this real-count path is enabled publicly. */
     async function realView(ref, deadline = null) {
-        if (!base || !tokens || typeof tokens.authHeaders !== 'function') return null;
+        if (!realEnabled || !base || !tokens || typeof tokens.authHeaders !== 'function') return null;
         const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
         if (!(ms > 0)) return null;
         // Token acquisition and the Media read share the one deadline: a slow token can never overrun the render budget.
@@ -129,7 +130,7 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
             if (map.has(refKey(ref))) views = map.get(refKey(ref));
         } catch { /* counts are optional */ }
         let real = null;
-        if (owner && Date.now() < deadline) { try { real = await realView(ref, deadline); } catch { /* real numbers are optional */ } }
+        if (owner && realEnabled && Date.now() < deadline) { try { real = await realView(ref, deadline); } catch { /* real numbers are optional */ } }
         return { ref: openRef(page), views, real, owner };
     }
 

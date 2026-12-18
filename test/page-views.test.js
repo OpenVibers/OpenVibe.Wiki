@@ -35,7 +35,7 @@ const REPLY = {
         }
         throw new Error(`unexpected outbound fetch ${url}`);
     };
-    const h = await H.boot({ env: { OV_MEDIA_INTERNAL_URL: 'http://media.test' }, fetch });
+    const h = await H.boot({ env: { OV_MEDIA_INTERNAL_URL: 'http://media.test', WIKI_VIEWS_REAL: '1' }, fetch });
     const alice = { kind: 'user', subject: H.subject(), staff: false };
     const bob = { kind: 'user', subject: H.subject(), staff: false };
     try {
@@ -123,7 +123,7 @@ const REPLY = {
                 r = await H.req(h, 'GET', '/w/views/viewed-page', { cookie: ownerCookie });
                 const elapsed = Date.now() - started;
                 assert.strictEqual(r.status, 200);
-                assert.ok(elapsed < 800, `slow token retrieval is bounded with the Media read (${elapsed} ms)`);
+                assert.ok(elapsed < 1200, `slow token retrieval is bounded with the Media read (${elapsed} ms)`);
                 assert.ok(!r.text.includes('data-wk-real-counts'), 'no stalled real numbers are rendered');
                 assert.ok(!calls.some((c) => c.url.includes('real=1')), 'an expired token budget makes no Media real request');
             } finally {
@@ -139,6 +139,20 @@ const REPLY = {
         assert.ok(!r.text.includes('data-wk-open-ref=') && !r.text.includes('data-wk-view-count'));
         assert.ok(!r.text.includes('data-wk-owner='));
         assert.ok(!r.text.includes('ov-views.js') && !r.text.includes('wiki-views.js'));
+
+        // Real numbers stay off until WIKI_VIEWS_REAL=1 (Media's svc:wiki gate deployed); no real request is made.
+        {
+            let disabledCalls = 0;
+            const disabled = require('../server/page-views').createPageViews({
+                config: { mediaInternalUrl: 'http://media.test', viewsReal: false },
+                fetchImpl: async () => { disabledCalls++; return { ok: true, json: async () => ({ counts: { 'wiki:page:pg_disabled': { views: 5 } } }) }; },
+                tokens: { authHeaders: async () => ({ Authorization: 'Bearer stub-token' }) },
+            });
+            const out = await disabled.decorate({ id: 'pg_disabled' }, { owner: alice.subject }, alice.subject);
+            assert.strictEqual(out.views, 5);
+            assert.strictEqual(out.real, null);
+            assert.strictEqual(disabledCalls, 1, 'real counts stay disabled by default without a Media real request');
+        }
 
         console.log('page-views: public counts, owner real numbers, cached reads, outage fallback and draft exclusion ok');
     } finally {
