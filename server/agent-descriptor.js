@@ -11,6 +11,7 @@ module.exports = {
     site: 'openvibe.wiki',
     api: '/api/v1',
     openapi: '/openapi.json',
+    mcp: { transport: 'streamable-http', url: 'https://openvibe.services/mcp' },
     policy: {
         auth: ['none', 'Network OIDC'],
         rateLimit: 'The public pages are not limited by the app; /api/v1 is limited to 300 requests a minute per address, search to 60 a minute and sign-in attempts to 60 a quarter of an hour',

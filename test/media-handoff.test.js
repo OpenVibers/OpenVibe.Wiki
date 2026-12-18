@@ -71,6 +71,8 @@ const MED = (n) => `med_01J8Z6Q3KX0000000000000${String(n).padStart(3, '0')}`;
         await H.req(h, 'POST', `/api/v1/pages/${pageId}/publish`, { token: tokB, body: {} });
         let page = await H.req(h, 'GET', '/w/handoff/gallery');
         assert.ok(page.text.includes('Edited by B.'));
+        const shared = /<meta property="og:image" content="([^"]+)"/.exec(page.text);
+        assert.ok(shared && shared[1].includes(MED(1)), 'page and OG image use the attached picture before the fallback');
         assert.ok(page.text.includes(imgOf(MED(1))) && page.text.includes(imgOf(MED(2))), 'the attachments carry over to B\'s revision');
         r = await H.req(h, 'POST', `/api/v1/pages/${pageId}/revert`, { token: tokB, body: { to_revision: 1, expected_revision: 2 } });
         assert.strictEqual(r.status, 201, r.text);
