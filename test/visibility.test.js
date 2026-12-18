@@ -88,16 +88,16 @@ async function lastIndexEvent(h, pageId) {
         r = await H.req(h, 'GET', '/w/notes/open-page', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) });
         assert.strictEqual(r.headers.get('cache-control'), 'private, no-store');
 
-        if (h.ctx.sharing) {
-            const orig = h.ctx.sharing.shareOf;
-            h.ctx.sharing.shareOf = async () => { throw new Error('sharing lookup down'); };
+        if (h.sharing) {
+            const orig = h.sharing.shareOf;
+            h.sharing.shareOf = async () => { throw new Error('sharing lookup down'); };
             assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg')).status, 404, 'share lookup failure fails closed');
-            h.ctx.sharing.shareOf = orig;
+            h.sharing.shareOf = orig;
         }
-        if (h.ctx.sharing) {
-            await h.ctx.sharing.syncAudience(page.id, 'members');
+        if (h.sharing) {
+            await h.sharing.syncAudience(page.id, 'members');
             assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) })).status, 404, 'nonpublic share OG is 404 for a member');
-            await h.ctx.sharing.syncAudience(page.id, 'public');
+            await h.sharing.syncAudience(page.id, 'public');
         }
         // Private page: leaves sitemap, feeds and Search (tombstone at a higher revision), 404 + private for anonymous.
         const before = (await lastIndexEvent(h, page.id)).payload.revision;
