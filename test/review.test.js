@@ -2,7 +2,7 @@
 /**
  * A person reviews an existing AI-assisted revision (the seed's imported pages, including rows
  * seeded before the explicit aiAssisted flag existed): only people with the owner or editor role
- * may; approval flips the page to indexable, re-sends the Search document once (with
+ * may; clearing an explicit hold makes the page indexable and re-sends the Search document once (with
  * wiki.page.updated), and puts it in sitemaps and feeds; "needs changes" takes it out again.
  */
 const assert = require('assert');
@@ -28,13 +28,14 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         }, SYSTEM);
         await h.svc.publish(legacy.page.id, {}, SYSTEM);
         assert.strictEqual((await h.stores.revisions.get(legacy.page.id, 1)).meta.authorship.importedFrom.aiAssisted, undefined);
-        assert.deepStrictEqual((await h.svc.publishedPublic()).find((x) => x.page.id === legacy.page.id).decision.codes, ['ai_generated_unreviewed']);
+        assert.deepStrictEqual((await h.svc.publishedPublic()).find((x) => x.page.id === legacy.page.id).decision.codes, []);
 
         await h.svc.setRole(space.id, editor, 'editor', { kind: 'user', subject: staff, staff: true });
         await h.svc.setRole(space.id, viewer, 'viewer', { kind: 'user', subject: staff, staff: true });
         const page = await h.svc.findPage(space.id, 'openvibe-search');
         const n = page.published_revision;
         const url = `/api/v1/pages/${page.id}/revisions/${n}/review`;
+        await h.svc.recordAiEditorReview(page.id, n, { decision: 'rejected', note: 'Needs a correction' });
         const indexEvents = async () => (await H.outbox(h)).filter((e) => e.subject.id === page.id && e.event_type.startsWith('wiki.index_document.'));
         const updates = async () => (await H.outbox(h)).filter((e) => e.subject.id === page.id && e.event_type === 'wiki.page.updated');
         const before = { index: (await indexEvents()).length, updates: (await updates()).length };
@@ -50,7 +51,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.strictEqual((await H.req(h, 'POST', url, { token: tok(editor), body: { decision: 'maybe' } })).status, 422);
         assert.strictEqual((await H.req(h, 'POST', `/api/v1/pages/${page.id}/revisions/99/review`, { token: tok(editor), body: { decision: 'approved' } })).status, 404);
         // Nothing changed.
-        assert.strictEqual((await h.stores.reviews.history(page.id)).length, 0);
+        assert.strictEqual((await h.stores.reviews.history(page.id)).length, 1, 'only the explicit fixture review remains');
         assert.deepStrictEqual({ index: (await indexEvents()).length, updates: (await updates()).length }, before);
         assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-search'));
 
@@ -68,8 +69,9 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.strictEqual(r.status, 303);
         assert.strictEqual(r.headers.get('location'), '/w/openvibe/openvibe-search/history');
         const reviews = await h.stores.reviews.history(page.id);
-        assert.strictEqual(reviews.length, 1);
-        assert.deepStrictEqual([reviews[0].reviewer, reviews[0].decision, reviews[0].note], [editor, 'approved', 'Checked against the README']);
+        assert.strictEqual(reviews.length, 2);
+        const personApproval = reviews.find((review) => review.reviewer === editor);
+        assert.deepStrictEqual([personApproval.decision, personApproval.note], ['approved', 'Checked against the README']);
 
         // Indexable now; the Search document went out exactly once, with wiki.page.updated.
         const idx = (await indexEvents()).slice(before.index);
@@ -98,7 +100,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         hist = await H.req(h, 'GET', '/w/openvibe/openvibe-search/history', { cookie: H.cookieFor(tok(editor)) });
         assert.ok(!hist.text.includes('Reviewed — correct'));
         assert.ok(hist.text.includes('reviewed by a person'));
-        assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-events'));
+        assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-events'), 'unreviewed eligible neighbors are not held');
 
         // A second identical approval records the review but sends nothing new (same document).
         const count = (await indexEvents()).length;
@@ -131,20 +133,20 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
     }
 })().catch((err) => { console.error(err); process.exit(1); });
 
-// Rows seeded under the old rule (indexed before AI-assisted imports needed review) are corrected at boot.
+// Rows sent as held under the former default are re-indexed once on boot.
 (async () => {
     const { seed: seedFn } = require('../server/wiki/seed');
     const h1 = await H.boot({ env: { WIKI_GATE_MIN_WORDS: '80' } });
     const shared = h1.db;
     await seedFn(h1.svc, data, { log: H.quiet });
     const page = await h1.svc.findPage((await h1.svc.findSpace('openvibe')).id, 'openvibe-network');
-    // Simulate the host: Search was last sent an indexable document for this page.
+    // Simulate the host: Search last saw an old-policy document for this page.
     const old = (await h1.db.prepare("SELECT revision FROM wiki_index_revisions WHERE id = ?").get(page.id)).revision;
     await h1.db.prepare("UPDATE wiki_index_revisions SET hash = 'sent-under-the-old-rule' WHERE id = ?").run(page.id);
     await h1.stop({ keepDb: true });
     const h2 = await H.boot({ db: shared, env: { WIKI_GATE_MIN_WORDS: '80' } });
     const ev = (await H.outbox(h2)).filter((e) => e.subject.id === page.id && e.event_type.startsWith('wiki.index_document.')).pop();
-    assert.strictEqual(ev.event_type, 'wiki.index_document.deleted');
+    assert.strictEqual(ev.event_type, 'wiki.index_document.upserted');
     assert.ok(ev.subject.revision > old);
     const n = (await H.outbox(h2)).length;
     await h2.stop({ keepDb: true });

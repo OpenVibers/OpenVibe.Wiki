@@ -23,7 +23,7 @@ const IMPORTED = {
     importedFrom: {
         label: 'the OpenVibe repository README and STATUS files at the cited commits, summarised with AI assistance',
         originalAuthor: 'OpenVibers',
-        // Generated text: held noindex (the gate's ai_generated_unreviewed) until a person reviews it.
+        // Keep AI-assisted provenance and truthful review labels, regardless of index eligibility.
         aiAssisted: true,
     },
 };

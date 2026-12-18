@@ -78,11 +78,12 @@ function atom(text) {
         }
         assert.ok((await H.req(h, 'GET', '/llms.txt')).text.includes('- [Feeds](http://wiki.test/feed.xml): RSS and Atom (http://wiki.test/feed.atom)'), 'llms.txt has the Feeds line');
 
-        // Published, but nothing listable: an unreviewed AI-assisted import, a private page, a draft.
+        // Published, but nothing listable: a rejected AI-assisted import, a private page, a draft.
         const space = await h.svc.createSpace({ name: 'Notes', slug: 'notes' }, owner);
         const cite = [{ url: 'https://example.org/a', retrievedAt: '2026-09-20T00:00:00Z' }];
         const seeded = (await h.svc.createPage(space.id, { title: 'Imported page', body: H.LONG, citations: cite, authorship: IMPORTED }, SYSTEM)).page;
         await h.svc.publish(seeded.id, {}, SYSTEM);
+        await h.svc.recordAiEditorReview(seeded.id, 1, { decision: 'rejected', note: 'Fixture needs a correction' });
         const hidden = (await h.svc.createPage(space.id, { title: 'Private page', body: H.LONG, citations: cite, visibility: 'private' }, owner)).page;
         await h.svc.publish(hidden.id, {}, owner);
         await h.svc.createPage(space.id, { title: 'Draft page', body: H.LONG, citations: cite }, owner);
@@ -100,8 +101,10 @@ function atom(text) {
         // A listable page: one entry, and the feed's <updated> is that entry's.
         const open = (await h.svc.createPage(space.id, { title: 'Open page', body: H.LONG, citations: cite }, owner)).page;
         await h.svc.publish(open.id, {}, owner);
-        f = atom((await H.req(h, 'GET', '/feed.atom')).text);
+        const openFeed = await H.req(h, 'GET', '/feed.atom');
+        f = atom(openFeed.text);
         assert.deepStrictEqual(f.entries.map((e) => e.href), ['http://wiki.test/w/notes/open-page']);
+        assert.match(openFeed.text, /<author><name>OpenVibe\.Wiki<\/name><\/author>/, 'Atom entries carry the feed author (W3C Atom validator)');
         assert.strictEqual(f.updated, f.entries[0].updated);
         const rss = (await H.req(h, 'GET', '/feed.xml')).text;
         assert.match(rss, /<item><title>Open page<\/title><link>http:\/\/wiki\.test\/w\/notes\/open-page<\/link>/);

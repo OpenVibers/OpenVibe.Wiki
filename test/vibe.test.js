@@ -124,7 +124,7 @@ const LONG = 'Kim Possible is a teenager who saves the world between classes, wi
         assert.match(r.text, /Vibe a wiki/);
         assert.match(r.text, /Sign in to vibe/);
         r = await H.req(h, 'GET', '/');
-        assert.match(r.text, /Any topic\./);
+        assert.match(r.text, /Make a wiki about any topic,/);
         assert.match(r.text, /href="\/vibe"/);
 
         // Start one.
@@ -165,8 +165,12 @@ const LONG = 'Kim Possible is a teenager who saves the world between classes, wi
         // The main page as a reader sees it.
         r = await H.req(h, 'GET', '/w/kim-possible/kim-possible');
         assert.strictEqual(r.status, 200);
-        assert.ok(!r.text.includes('wk-ai'), 'provenance banner removed from page head');
-        assert.match(r.text, /<meta name="robots" content="noindex/, 'noindex until a person reviews it');
+        assert.match(r.text, /written with AI assistance/i);
+        assert.match(r.text, /<meta name="robots" content="index, follow">/, 'eligible, cited AI-assisted pages can index');
+        assert.match(r.text, /Not yet reviewed by a person/);
+        const article = await H.req(h, 'GET', '/w/kim-possible/kim-possible.json');
+        assert.deepStrictEqual(article.json.indexability, { indexable: true, reasons: [] });
+        assert.strictEqual(article.json.authorship.reviewed, false);
         assert.match(r.text, new RegExp(`class="wk-ib-pic"[\\s\\S]*?<img src="https://openvibe.media/o/${MED(1)}"`), 'the lead picture in the infobox');
         assert.match(r.text, /Kim Possible on screen \(Picture: Jane Doe, CC BY-SA 4.0\)/, 'captioned with its credit');
         assert.match(r.text, /<th scope="row">Created by<\/th><td>Bob Schooley and Mark McCorkle<\/td>/);

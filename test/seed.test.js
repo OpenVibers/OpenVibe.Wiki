@@ -3,7 +3,7 @@
  * The official "OpenVibe" seed: idempotent, every page published, cited (GitHub permalinks at a
  * pinned commit, with a retrieval time), internally linked without red links, labelled with its real
  * authorship (imported, written with AI assistance), free of pricing copy, and — being generated
- * text — noindex and out of sitemaps, feeds and Search until a person reviews it; the only gate
+ * text — eligible for sitemaps, feeds and Search without requiring a separate review; the gate
  * reason left is that review (the production word and source policy passes).
  */
 const assert = require('assert');
@@ -46,21 +46,21 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
 
         const published = await h.svc.publishedPublic();
         assert.strictEqual(published.length, data.pages.length);
-        // Generated (AI-assisted) text: published and readable, but noindex until a person reviews it.
+        // Sourced, substantive AI-assisted imports are eligible without requiring a separate review.
         for (const { page, decision } of published) {
             assert.strictEqual(page.state, 'published');
-            assert.strictEqual(decision.indexable, false, page.title);
-            assert.strictEqual(decision.listable, false, page.title);
-            assert.deepStrictEqual(decision.codes, ['ai_generated_unreviewed'], `${page.title}: only the review is missing (${decision.codes.join(', ')})`);
+            assert.strictEqual(decision.indexable, true, page.title);
+            assert.strictEqual(decision.listable, true, page.title);
+            assert.deepStrictEqual(decision.codes, [], page.title);
             assert.strictEqual((await h.stores.revisions.get(page.id, page.published_revision)).meta.authorship.importedFrom.aiAssisted, true);
         }
         for (const p of data.pages) {
             const r = await H.req(h, 'GET', `/w/openvibe/${content.pageSlug(p.title)}`);
             assert.strictEqual(r.status, 200, p.title);
             assert.ok(!r.text.includes('ov-redlink'), `${p.title}: no red links`);
-            assert.ok(!r.text.includes('wk-ai'), `${p.title}: provenance banner removed from page head`);
-            assert.ok(!r.text.includes('wk-review'), `${p.title}: review badge removed from page head`);
-            assert.ok(r.text.includes('<meta name="robots" content="noindex, nofollow">'), `${p.title}: noindex`);
+            assert.ok(r.text.includes('summarised with AI assistance'), `${p.title}: authorship disclosed`);
+            assert.ok(r.text.includes('Not yet reviewed by a person'), `${p.title}: review state disclosed`);
+            assert.ok(r.text.includes('<meta name="robots" content="index, follow">'), `${p.title}: indexable`);
         }
         // The home's shelf: the official space's pages under its root page, each a card with its first sentence, and the
         // space's own description and page count as the section's lede. No "Official spaces" list repeats it.
@@ -78,23 +78,22 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.ok(!homePage.text.includes('>Community wikis<'), 'no community wikis: no empty section');
         assert.ok(homePage.text.includes('Start a wiki of your own'), 'the home says how to start one');
         assert.ok(shelf.includes('Start with OpenVibe'), 'the root page is the place to start');
-        // Absent from sitemaps, feeds and Search until reviewed.
-        assert.strictEqual(((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.match(/<loc>/g) || []).length, 0);
+        assert.strictEqual(((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.match(/<loc>/g) || []).length, data.pages.length);
         const atomFeed = await H.req(h, 'GET', '/feed.atom');
-        assert.strictEqual(atomFeed.status, 200, 'an empty feed, not a 404');
-        assert.ok(!atomFeed.text.includes('<entry>'));
-        assert.deepStrictEqual((await H.req(h, 'GET', '/feed.json')).json.items, []);
-        const idx = (await H.outbox(h)).filter((e) => e.event_type.startsWith('wiki.index_document.'));
-        assert.ok(idx.length && idx.every((e) => e.event_type === 'wiki.index_document.deleted'), 'Search only ever got tombstones');
+        assert.strictEqual(atomFeed.status, 200);
+        assert.match(atomFeed.text, /<entry>/);
+        assert.ok((await H.req(h, 'GET', '/feed.json')).json.items.length > 0);
+        const idx = (await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted');
+        assert.strictEqual(idx.length, data.pages.length, 'eligible publications reach Search');
         // The official space is not editable by an ordinary signed-in person, but is by staff.
         const person = { kind: 'user', subject: H.subject(), staff: false };
         const staff = { kind: 'user', subject: H.subject(), staff: true };
         await assert.rejects(async () => await h.svc.createPage(space.id, { title: 'Spam', body: 'x' }, person), (e) => e.status === 403);
         assert.ok((await h.svc.createPage(space.id, { title: 'Staff note', body: 'x' }, staff)).page);
-        // After a person's review the page is indexable; its Search document records the imported authorship.
+        // Its index document records the import even before an optional review.
         const first1 = published[0].page;
+        const doc = idx.find((e) => e.subject.id === first1.id).payload;
         await h.svc.reviewRevision('openvibe', first1.slug, first1.published_revision, { decision: 'approved' }, staff);
-        const doc = (await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted').pop().payload;
         assert.strictEqual(doc.id, first1.id);
         assert.strictEqual(doc.authorship, 'imported');
         assert.strictEqual(doc.indexability.decision, 'index');

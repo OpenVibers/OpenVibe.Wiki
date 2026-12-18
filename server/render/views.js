@@ -185,7 +185,7 @@ ${stats && stats.pages ? html`<dl class="wk-h-stats">${tiles.slice(0, 4).map(([k
     const communityPane = user.length ? { id: 'community', label: 'Community wikis', html: String(html`<section class="sc-sec" aria-labelledby="wk-community"><h2 id="wk-community">Community wikis</h2><ul class="wk-spaces">${user.map(card)}</ul></section>`) } : null;
     return html`${raw(showcase.hero({
         eyebrow: 'OpenVibe.Wiki',
-        title: 'Any topic.', accent: 'A whole wiki.',
+        title: 'Make a wiki about any topic,', accent: 'by hand or with AI that researches and cites its sources.',
         lede: 'Name a show, a game, a city, a band or an idea: OpenVibe researches it across the web and writes you a wiki with pages, pictures and sources. Or write one by hand. Every page keeps its full history and cites what it rests on.',
         actions: [{ label: 'Vibe a wiki', href: '/vibe', primary: true }, { ...start, primary: false }],
         aside: { html: String(aside) },
@@ -193,7 +193,7 @@ ${stats && stats.pages ? html`<dl class="wk-h-stats">${tiles.slice(0, 4).map(([k
 ${generated && generated.length ? raw(foldBlock({
     id: 'vibed',
     head: '<h2 id="wk-gen-h">Wikis people vibed</h2>',
-    html: String(html`<section class="sc-sec" aria-labelledby="wk-gen-h"><h2>Wikis people vibed</h2><p class="sc-lede">Each one researched and written by AI from the sources it lists, with its pictures credited. Open one, or make your own.</p>
+    html: String(html`<section class="sc-sec" aria-labelledby="wk-gen-h"><p class="sc-lede">Each one researched and written by AI from the sources it lists, with its pictures credited. Open one, or make your own.</p>
 ${raw(vibeCards(generated))}<p class="wk-more"><a href="/vibe">Vibe a wiki</a></p></section>`),
 })) : ''}
 <div id="spaces"></div>
@@ -219,7 +219,7 @@ ${raw(steps)}</details></div>
 ${raw(foldBlock({
     id: 'faq',
     head: '<h2 id="wk-faq-h">Questions</h2>',
-    html: String(html`<section class="sc-sec wk-h-faq" aria-labelledby="wk-faq-h"><h2>Questions</h2>${FAQ.map((f) => html`<details><summary>${f.q}</summary><p>${f.a}</p></details>`)}</section>`),
+    html: String(html`<section class="sc-sec wk-h-faq" aria-labelledby="wk-faq-h">${FAQ.map((f) => html`<details><summary>${f.q}</summary><p>${f.a}</p></details>`)}</section>`),
 }))}
 ${raw(foldBlock({
     id: 'network',
@@ -467,11 +467,11 @@ function reviewBadge(v) {
     const badges = [];
     if (reviewKind.isPersonReview(kinds.person)) {
         const r = kinds.person;
-        badges.push(html`Reviewed by a person${r.reviewedAt ? html` ${t(r.reviewedAt)}` : ''}`);
+        badges.push(html`<span class="wk-review wk-review--ok">Reviewed by a person${r.reviewedAt ? html` ${t(r.reviewedAt)}` : ''}</span>`);
     }
-    if (reviewKind.isAiEditorReview(kinds.ai_editor)) badges.push(html`Checked by OpenVibe's AI editor ${t(kinds.ai_editor.reviewedAt)}`);
-    if (!badges.length && ai) badges.push(html`Not yet reviewed by a person`);
-    return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}<span class="wk-review">${b}</span>`)}</span></p>` : '';
+    if (reviewKind.isAiEditorReview(kinds.ai_editor)) badges.push(html`<span class="wk-review wk-review--ai">Checked by OpenVibe's AI editor ${t(kinds.ai_editor.reviewedAt)}</span>`);
+    if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Not yet reviewed by a person</span>`);
+    return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span></p>` : '';
 }
 
 function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null }) {

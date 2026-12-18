@@ -85,6 +85,24 @@ const PAGE = `${BASE}/w/notes/first-light`;
         const thin = (await h.svc.createPage(space.id, { title: 'No sources', body: H.LONG }, owner)).page;
         await h.svc.publish(thin.id, {}, owner);
         assert.deepStrictEqual(pings, [], 'a page the gate will not index never pings');
+
+        await h.svc.movePage(thin.id, { slug: 'still-withheld' }, owner);
+        assert.deepStrictEqual(pings, [], 'moving a published but held page never announces its URL');
+        await h.svc.unpublish(thin.id, owner);
+        assert.deepStrictEqual(pings, [], 'withdrawing a previously held page never announces its URL');
+
+        const published = (await h.svc.createPage(space.id, { title: 'Before move', body: H.LONG, citations: cite }, owner)).page;
+        await h.svc.publish(published.id, {}, owner);
+        assert.deepStrictEqual(pings, [`${BASE}/w/notes/before-move`, SITEMAP]);
+        pings.length = 0;
+        await h.svc.publish(published.id, {}, owner);
+        assert.deepStrictEqual(pings, [], 'publishing the same revision again is not a new nomination');
+        await h.svc.movePage(published.id, { slug: 'after-move' }, owner);
+        assert.deepStrictEqual(pings, [`${BASE}/w/notes/after-move`, SITEMAP], 'only the new canonical path is nominated');
+
+        pings.length = 0;
+        await h.svc.updateSpace(space.id, { slug: 'not-public', visibility: 'private' }, owner);
+        assert.deepStrictEqual(pings, [`${BASE}/w/notes/after-move`, SITEMAP], 'a withdrawal uses only the formerly public URL');
     } finally {
         await h.stop();
     }
