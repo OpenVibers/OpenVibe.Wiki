@@ -113,7 +113,10 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         r = await H.req(h, 'GET', '/w/bakery/rye', { cookie: H.cookieFor(tokEditor) });
         assert.strictEqual(r.status, 200);
         assert.ok(r.text.includes('Rye'));
-        assert.ok(!r.text.includes('wk-ai'), 'no provenance banner in the page head');
+        const headHtml = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
+        const footHtml = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(r.text) || [''])[0];
+        assert.ok(!headHtml.includes('wk-ai'), 'no provenance banner in the page head');
+        assert.ok(footHtml.includes('wk-ai-footer') && footHtml.includes('Imported from the old bakery wiki'), 'the provenance disclosure stays in the revision footer');
         assert.ok(!/<script>alert|href="javascript/.test(r.text), 'escaped, no javascript: link');
         assert.ok(!r.text.includes('<a class="ov-wikilink" href="/w/bakery/bread">'), 'links go through the usual resolver: a draft target is not a blue link');
 

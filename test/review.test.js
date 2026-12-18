@@ -87,12 +87,17 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.ok(contracts.validate('events.event-envelope@1', upd[0]).valid);
         r = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
         assert.ok(r.text.includes('<meta name="robots" content="index, follow">'));
-        assert.ok(!r.text.includes('Reviewed by a person.'));
-        assert.ok(!r.text.includes('Not yet reviewed by a person'));
-        assert.ok(!r.text.includes('wk-facts'), 'the page head facts line is removed');
-        assert.ok(!r.text.includes('wk-ai'), 'the AI provenance banner is removed');
+        const headHtml = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
+        const footHtml = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(r.text) || [''])[0];
+        assert.ok(!headHtml.includes('wk-facts') && !headHtml.includes('wk-review') && !headHtml.includes('wk-ai'), 'the page head facts, review badges and AI provenance banner are removed');
+        assert.ok(footHtml.includes('wk-ai-footer'), 'the AI provenance disclosure stays in the revision footer');
+        assert.ok(footHtml.includes('Reviewed by a person') && footHtml.includes('wk-review-footer'), 'the footer credits the person review');
+        assert.ok(!footHtml.includes('Not yet reviewed by a person'));
         const waiting = await H.req(h, 'GET', `/w/openvibe/${legacy.page.slug}`);
-        assert.ok(!waiting.text.includes('wk-review'), 'no review badge in the page head');
+        const waitingHead = (/<header>[\s\S]*?<\/header>/.exec(waiting.text) || [''])[0];
+        const waitingFoot = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(waiting.text) || [''])[0];
+        assert.ok(!waitingHead.includes('wk-review') && !waitingHead.includes('wk-ai'), 'no review badge or provenance banner in the page head');
+        assert.ok(waitingFoot.includes('Not yet reviewed by a person') && waitingFoot.includes('wk-review-footer'), 'the unreviewed state stays in the footer');
         assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('http://wiki.test/w/openvibe/openvibe-search'));
         assert.ok((await H.req(h, 'GET', '/feed.atom')).text.includes('http://wiki.test/w/openvibe/openvibe-search'));
         assert.ok((await H.req(h, 'GET', '/feed.json')).json.items.some((i) => i.url === 'http://wiki.test/w/openvibe/openvibe-search'));
@@ -118,7 +123,9 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.strictEqual((await indexEvents()).pop().event_type, 'wiki.index_document.deleted');
         assert.strictEqual((await updates()).length, before.updates + 2);
         assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-search'));
-        assert.ok(!(await H.req(h, 'GET', '/w/openvibe/openvibe-search')).text.includes('Not yet reviewed by a person'));
+        const rejectedPage = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
+        assert.ok(!(/<header>[\s\S]*?<\/header>/.exec(rejectedPage.text) || [''])[0].includes('wk-review'), 'no review badge in the page head');
+        assert.ok((/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(rejectedPage.text) || [''])[0].includes('Not yet reviewed by a person'), 'the footer says it is unreviewed');
 
         // The legacy-labelled row is reviewable the same way.
         await h.svc.reviewRevision(space.id, 'legacy-import', 1, { decision: 'approved' }, { kind: 'user', subject: editor });
