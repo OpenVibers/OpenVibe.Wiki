@@ -1283,6 +1283,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const items = [];
             for (const x of await expandPublished(await q.allPublishedPublic.all())) {
                 if (!access.canEdit(x.space, actor)) continue;
+                if (x.decision && x.decision.indexable) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
                 if (!rec || !x.decision.codes.some((c) => c === 'ai_generated_unreviewed' || c === 'stub_provider')) continue;
                 if (x.reviews.person) continue;   // a person's decision, approved or rejected, has been made for this revision

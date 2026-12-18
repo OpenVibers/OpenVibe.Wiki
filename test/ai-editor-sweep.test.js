@@ -61,7 +61,10 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.deepStrictEqual([hist[0].reviewerKind, hist[0].reviewer, hist[0].decision], ['ai_editor', 'svc:wiki.ai-editor', 'approved']);
         const html = await H.req(h, 'GET', `/w/${first.space.slug}/${first.page.slug}`);
         assert.ok(html.text.includes('<meta name="robots" content="index, follow">'), 'indexed once approved');
-        assert.ok(html.text.includes("Checked by OpenVibe's AI editor"));
+        const headHtml = (/<header>[\s\S]*?<\/header>/.exec(html.text) || [''])[0];
+        const footHtml = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(html.text) || [''])[0];
+        assert.ok(!headHtml.includes('wk-review'), 'page-head review labels are removed');
+        assert.ok(footHtml.includes('wk-review-footer') && footHtml.includes("Checked by OpenVibe's AI editor"), 'the footer credits the AI editor review');
 
         // The absence of a review is not a hold, but a recorded rejection must be.
         const second = queue[1];
