@@ -35,6 +35,7 @@ async function lastIndexEvent(h, pageId) {
         // Public and published, but no citations: listable, not indexable (the gate's unsourced).
         const unsourced = (await h.svc.createPage(space.id, { title: 'Unsourced page', body: H.LONG }, owner)).page;
 
+        const draftPage = (await h.svc.createPage(space.id, { title: 'Not ready', body: H.LONG, citations: cite }, owner)).page;
         // Draft: not in sitemap, feed or index; direct URL is 404 for anonymous visitors.
         let r = await H.req(h, 'GET', '/sitemaps/pages-1.xml');
         assert.ok(!r.text.includes('/w/notes/open-page'));
@@ -43,6 +44,12 @@ async function lastIndexEvent(h, pageId) {
 
         // Published: sitemap, feeds, index upsert, public cache.
         await h.svc.publish(page.id, {}, owner);
+        const og0 = await H.req(h, 'GET', '/og/notes/open-page.svg');
+        assert.strictEqual(og0.headers.get('cache-control'), 'private, no-store', 'headline SVG is never shared-cached past access');
+        let og = og0;
+        assert.strictEqual(og.status, 200, 'published page has an OG card');
+        assert.match(og.text, />Open page</, 'card uses the persisted published title');
+        assert.strictEqual((await H.req(h, 'GET', '/og/notes/does-not-exist.svg')).status, 404, 'missing page OG is 404');
         await h.svc.publish(other.id, {}, owner);
         await h.svc.publish(unsourced.id, {}, owner);
         r = await H.req(h, 'GET', '/sitemaps/pages-1.xml');
@@ -81,9 +88,21 @@ async function lastIndexEvent(h, pageId) {
         r = await H.req(h, 'GET', '/w/notes/open-page', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) });
         assert.strictEqual(r.headers.get('cache-control'), 'private, no-store');
 
+        if (h.sharing) {
+            const orig = h.sharing.shareOf;
+            h.sharing.shareOf = async () => { throw new Error('sharing lookup down'); };
+            assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg')).status, 404, 'share lookup failure fails closed');
+            h.sharing.shareOf = orig;
+        }
+        if (h.sharing) {
+            await h.sharing.syncAudience(page.id, 'members');
+            assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) })).status, 404, 'nonpublic share OG is 404 for a member');
+            await h.sharing.syncAudience(page.id, 'public');
+        }
         // Private page: leaves sitemap, feeds and Search (tombstone at a higher revision), 404 + private for anonymous.
         const before = (await lastIndexEvent(h, page.id)).payload.revision;
         await h.svc.setPageVisibility(page.id, { visibility: 'private' }, owner);
+        assert.strictEqual((await H.req(h, 'GET', '/og/notes/open-page.svg', { cookie: H.cookieFor(H.userToken({ subject: owner.subject })) })).status, 404, 'member OG on private page is 404');
         ev = (await lastIndexEvent(h, page.id));
         assert.strictEqual(ev.event_type, 'wiki.index_document.deleted');
         assert.ok(ev.payload.revision > before, 'the tombstone outranks the last document');

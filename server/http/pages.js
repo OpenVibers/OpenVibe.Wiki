@@ -422,6 +422,18 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         };
     }
 
+    router.get(/^\/og\/([^/]+)\/([^/.]+)\.svg$/, wrap(async (req, res) => {
+        const space = await svc.findSpace(req.params[0]);
+        const page = space && !space.deleted_at ? await svc.findPage(space.id, req.params[1]) : null;
+        if (!page || page.state !== 'published' || !svc.access.canReadPage(space, page, {})) return notFound(req, res);
+        let share = null;
+        if (sharing) { try { share = await sharing.shareOf(page.id); } catch { return notFound(req, res); } }
+        if (share && share.audience !== 'public') return notFound(req, res);
+        const title = page.title || String(req.params[1] || '').replace(/-/g, ' ');
+        const xml = (v) => String(v).replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
+        res.type('image/svg+xml').set('Cache-Control', 'private, no-store').send(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#0b1220"/><text x="72" y="120" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="38" font-weight="700">OpenVibe.Wiki</text><text x="72" y="300" fill="#fff" font-family="system-ui,sans-serif" font-size="64" font-weight="800">${xml(title)}</text><text x="72" y="560" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="30">openvibe.wiki</text></svg>`);
+    }));
+
     router.get('/w/:space/:slug', wrap(async (req, res) => {
         const json = /\.json$/.test(req.params.slug);
         if (json) req.params.slug = req.params.slug.slice(0, -5);
@@ -467,7 +479,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
         send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null }), {
             decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true,
-            ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
+            ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
             searchItems: await searchItemsFor(space, page, req.actor),
         });
     }));
