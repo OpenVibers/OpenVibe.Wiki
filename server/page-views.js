@@ -96,7 +96,8 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         return out;
     }
 
-    /** Real numbers for one page (creator/admin/service only on Media's side; Wiki asks only for the owner). */
+    /** Real numbers for one page: Media gates real Wiki refs to the trusted `svc:wiki` service (Media #696) and this
+     * server asks only after verifying the signed-in viewer is the wiki owner from the database. */
     async function realView(ref, deadline = null) {
         if (!base || !tokens || typeof tokens.authHeaders !== 'function') return null;
         const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
