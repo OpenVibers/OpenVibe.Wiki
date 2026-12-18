@@ -4,21 +4,36 @@
  * OpenVibe.Media's one view store (`wiki:page:<id>`, site `wiki`). The shared browser client posts opens without any
  * creator attribution (Media's direct real reads must not trust client-supplied ownership); the server reads public
  * counts with a 60 s cache and, for the owner's own page, the real numbers from Media's internal API using Wiki's
- * service principal after verifying ownership against the database.
+ * service principal after verifying ownership against the database. A crawler fetching a published public page
+ * is reported to the same store as one bot view (how: 'bot') with Wiki's service token, once per agent, page and hour.
  */
+const seo = require('openvibe-shared/seo');
+
 const SERVICE = 'wiki';
 const KIND = 'page';
 const REFS_PER_CALL = 50;
 const TTL_MS = 60_000;
 const TIMEOUT_MS = 2000;
 const STATS_BUDGET_MS = 250;   // one total budget per cold render; a stalled Media never delays the page
-
+const BOT_VIEW_GAP_MS = 60 * 60 * 1000;
 
 const pageRef = (page) => ({ service: SERVICE, kind: KIND, id: String(page.id) });
 const refKey = (ref) => `${ref.service}:${ref.kind}:${ref.id}`;
 // The browser ref carries no `creator`: real Wiki numbers are restricted to the trusted Wiki service token until
 // Media can verify ownership itself; ownership here is always checked server-side against the database.
 const openRef = (page) => ({ ...pageRef(page), site: SERVICE });
+
+/** The crawler's short name from a user agent (Googlebot, GPTBot, …), or null for a person's browser. */
+function crawlerAgent(ua) {
+    const s = String(ua || '');
+    if (!s || !seo.isCrawler(s)) return null;
+    const m = /([A-Za-z][A-Za-z0-9._-]{1,30}(?:bot|crawler|spider|preview|externalhit|slurp|archiver))/i.exec(s);
+    if (m) return m[1].slice(0, 40);
+    if (/facebookexternalhit/i.test(s)) return 'facebookexternalhit';
+    const named = /(whatsapp|telegram|discord|slack|twitter)/i.exec(s);
+    if (named) return named[1].slice(0, 40);
+    return 'bot';
+}
 
 function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, now = () => Date.now(), ttlMs = TTL_MS } = {}) {
     // Server-side reads use the internal address only; without it the shared browser client still reads public counts.
@@ -134,7 +149,48 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         return { ref: openRef(page), views, real, owner };
     }
 
-    return { publicViews, realView, decorate };
+    // Crawler page reads (views plan): a crawler fetching a published public wiki page is one bot view
+    // in Media's store, posted by the Wiki server with its own service token (how: 'bot', agent, 0 s).
+    // Media adds it to the public views only, never to real people. One request per agent, page and
+    // hour is kept here too; a failure is silent and never delays or changes the page.
+    const botSeen = new Map(); // `${agent}|${pageId}` → ms
+
+    async function recordBotView(pageId, agent) {
+        if (!base || !tokens || typeof tokens.authHeaders !== 'function' || typeof fetchImpl !== 'function') return false;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+        if (timer.unref) timer.unref();
+        try {
+            const auth = await tokens.authHeaders({ audience: 'openvibe.media' });
+            const res = await fetchImpl(`${base}/api/v1/views`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth },
+                body: JSON.stringify({ events: [{ ref: { ...pageRef({ id: pageId }), site: SERVICE }, how: 'bot', agent, seconds: 0 }] }),
+                signal: ctrl.signal,
+            });
+            return !!(res && res.ok);
+        } catch { return false; } finally { clearTimeout(timer); }
+    }
+
+    function noteBotView(req, page, { now = Date.now, send = recordBotView } = {}) {
+        try {
+            if (!req || (req.method && req.method !== 'GET' && req.method !== 'HEAD')) return false;
+            const id = String(page && page.id != null ? page.id : '');
+            if (!id || id.length > 100) return false;
+            const agent = crawlerAgent(req.headers && req.headers['user-agent']);
+            if (!agent) return false;
+            const at = typeof now === 'function' ? now() : Date.now();
+            const key = `${agent}|${id}`;
+            const seenAt = botSeen.get(key);
+            if (seenAt != null && at - seenAt < BOT_VIEW_GAP_MS) return false;
+            botSeen.set(key, at);
+            if (botSeen.size > 5000) for (const [k, t] of botSeen) if (at - t >= BOT_VIEW_GAP_MS) botSeen.delete(k);
+            Promise.resolve().then(() => send(id, agent)).catch(() => {});
+            return true;
+        } catch { return false; }
+    }
+
+    return { publicViews, realView, decorate, noteBotView };
 }
 
-module.exports = { createPageViews, pageRef, openRef, refKey, STATS_BUDGET_MS };
+module.exports = { createPageViews, pageRef, openRef, refKey, crawlerAgent, STATS_BUDGET_MS, BOT_VIEW_GAP_MS };
