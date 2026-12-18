@@ -44,7 +44,9 @@ async function lastIndexEvent(h, pageId) {
 
         // Published: sitemap, feeds, index upsert, public cache.
         await h.svc.publish(page.id, {}, owner);
-        let og = await H.req(h, 'GET', '/og/notes/open-page.svg');
+        const og0 = await H.req(h, 'GET', '/og/notes/open-page.svg');
+        assert.strictEqual(og0.headers.get('cache-control'), 'private, no-store', 'headline SVG is never shared-cached past access');
+        let og = og0;
         assert.strictEqual(og.status, 200, 'published page has an OG card');
         assert.match(og.text, />Open page</, 'card uses the persisted published title');
         assert.strictEqual((await H.req(h, 'GET', '/og/notes/does-not-exist.svg')).status, 404, 'missing page OG is 404');
