@@ -480,7 +480,7 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
     const viewAttr = pageViews ? raw(` data-wk-open-ref='${attrJson(pageViews.ref)}'`) : '';
-    const viewMeta = pageViews ? html`<span class="wk-views" data-wk-view-count data-wk-ref='${raw(attrJson(pageViews.ref))}' data-wk-owner="${pageViews.owner ? '1' : '0'}"${pageViews.views != null ? raw(` data-wk-views="${String(pageViews.views)}"`) : ''}${pageViews.real ? raw(` data-wk-real-counts='${attrJson(pageViews.real)}'`) : ''}>${pageViews.views != null ? `${Number(pageViews.views).toLocaleString('en-US')} view${Number(pageViews.views) === 1 ? '' : 's'}` : ''}</span> · ` : null;
+    const viewMeta = pageViews ? html`<span class="wk-views" data-wk-view-count data-wk-ref='${raw(attrJson(pageViews.ref))}'${pageViews.views != null ? raw(` data-wk-views="${String(pageViews.views)}"`) : ''}${pageViews.real ? raw(` data-wk-real-counts='${attrJson(pageViews.real)}'`) : ''}>${pageViews.views != null ? `${Number(pageViews.views).toLocaleString('en-US')} view${Number(pageViews.views) === 1 ? '' : 's'}` : ''}</span> · ` : null;
     const trail = [{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }];
     if (v.parent) trail.push({ name: pageCrumbTitle(space, v.parent), url: wpath(space, v.parent) });
     trail.push({ name: pageCrumbTitle(space, page, rev.fields.title || page.title) });

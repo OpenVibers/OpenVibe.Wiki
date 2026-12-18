@@ -21,18 +21,17 @@
     var el = root.querySelector('[data-wk-view-count]');
     if (!el || typeof api.countEl !== 'function') return;
     var viewsAttr = el.getAttribute('data-wk-views');
-    var owner = el.getAttribute('data-wk-owner') === '1';
     var real = parse(el, 'data-wk-real-counts');
-    if (viewsAttr != null && (!owner || real)) {
+    // Real numbers only come from the server-verified owner render; the browser never asks Media for real stats.
+    if (viewsAttr != null) {
       var counts = { views: Number(viewsAttr) };
       if (real) counts.real = real;
       try { api.countEl(el, ref, counts); } catch (e) { /* keep the server number */ }
       return;
     }
     if (typeof api.counts === 'function') {
-      api.counts([ref], { real: owner }).then(function (map) {
+      api.counts([ref]).then(function (map) {
         var c = map && map[key];
-        if (!c && viewsAttr != null) c = { views: Number(viewsAttr) };
         if (c) { try { api.countEl(el, ref, c); } catch (e) { /* keep the server number */ } }
       });
     }
@@ -46,4 +45,10 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
   document.addEventListener('ov:boost:load', function () { tries = 0; start(); });
+  // Shared tears its page-open timers and listeners down on pagehide: restart tracking when history restores the page.
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('pageshow', function (e) {
+      if (e && e.persisted) { openedKey = null; tries = 0; start(); }
+    });
+  }
 })();

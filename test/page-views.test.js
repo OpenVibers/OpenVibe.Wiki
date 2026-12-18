@@ -16,11 +16,14 @@ const REPLY = {
     const calls = [];
     let mediaUp = true;
     let pageId = null;
+    const stallIds = new Set();
     const fetch = async (url, init = {}) => {
         const u = new URL(String(url));
         calls.push({ url: u.toString(), headers: init.headers || {} });
         if (u.host === 'media.test' && u.pathname === '/api/v1/views/counts') {
             if (!mediaUp) throw new Error('media down');
+            const asked = u.searchParams.get('refs') ? JSON.parse(u.searchParams.get('refs')).map((r) => r.id) : [u.searchParams.get('id')];
+            if (asked.some((id) => stallIds.has(id))) return await new Promise(() => { /* stalls until the renderer's budget aborts */ });
             if (u.searchParams.get('real') === '1') {
                 assert.strictEqual(String((init.headers || {}).Authorization || ''), 'Bearer stub-token', 'real reads use Wiki service auth');
                 return new Response(JSON.stringify({ counts: { views: 17, real: REPLY.counts.crew.real } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -64,8 +67,7 @@ const REPLY = {
         r = await H.req(h, 'GET', '/w/views/viewed-page', { cookie: ownerCookie });
         assert.strictEqual(r.status, 200, r.text.slice(0, 300));
         assert.match(r.headers.get('cache-control') || '', /private, no-store/, 'an owner view with real numbers is never publicly cached');
-        assert.ok(r.text.includes('data-wk-owner="1"'), 'the count is marked for the owner');
-        assert.ok(r.text.includes('data-wk-real-counts=\'') && r.text.includes('&quot;people&quot;'.replace(/&quot;/g, '"')), 'real numbers are embedded for the owner sheet');
+        assert.ok(r.text.includes('data-wk-real-counts=\'') && r.text.includes('"people":5'), 'real numbers are embedded for the owner sheet');
         const realCall = calls.find((c) => c.url.includes('real=1'));
         assert.ok(realCall && realCall.url.includes(`service=wiki&kind=page&id=${encodeURIComponent(pageId)}&real=1`), 'real counts are read for the owner page');
         assert.strictEqual(realCall.headers.Authorization, 'Bearer stub-token');
@@ -77,7 +79,7 @@ const REPLY = {
         assert.strictEqual(r.status, 200);
         assert.match(r.headers.get('cache-control') || '', /private, no-store/);
         assert.ok(r.text.includes('data-wk-views="17"'));
-        assert.ok(!r.text.includes('data-wk-owner="1"') && !r.text.includes('data-wk-real-counts'));
+        assert.ok(!r.text.includes('data-wk-real-counts'), 'no real numbers are rendered for a non-owner');
         assert.ok(!calls.some((c) => c.url.includes('real=1')), 'real numbers are never fetched for a non-owner');
 
         // A Media outage hides the server count but keeps the page, its open ref and script working.
@@ -91,11 +93,28 @@ const REPLY = {
         assert.ok(!r.text.includes('data-wk-views='), 'no invented count when Media is unreachable');
         mediaUp = true;
 
+        // A stalled Media read is bounded by one short total budget for both public and owner reads.
+        {
+            const stallMade = await h.svc.createPage(space.id, { title: 'Stall page', body: `Stalled view read. ${H.LONG}` }, alice);
+            await h.svc.publish(stallMade.page.id, { revision: stallMade.revision.number }, alice);
+            stallIds.add(stallMade.page.id);
+            calls.length = 0;
+            const started = Date.now();
+            r = await H.req(h, 'GET', `/w/views/${stallMade.page.slug}`, { cookie: ownerCookie });
+            const elapsed = Date.now() - started;
+            assert.strictEqual(r.status, 200, 'the article renders while Media stalls');
+            assert.ok(elapsed < 900, `the optional stats block stays within its short budget (${elapsed} ms)`);
+            assert.ok(!r.text.includes('data-wk-views=') && !r.text.includes('data-wk-real-counts'), 'no stalled stats are invented');
+            const statsCalls = calls.filter((c) => c.url.includes('/api/v1/views/counts'));
+            assert.strictEqual(statsCalls.length, 1, 'an exhausted budget skips the owner real read instead of starting a second wait');
+        }
+
         // A draft page is not a public article: no view ref, count or tracking scripts.
         const draft = await h.svc.createPage(space.id, { title: 'Draft page', body: `Draft text. ${H.LONG}` }, alice);
         r = await H.req(h, 'GET', `/w/views/${draft.page.slug}`, { cookie: ownerCookie });
         assert.strictEqual(r.status, 200);
         assert.ok(!r.text.includes('data-wk-open-ref=') && !r.text.includes('data-wk-view-count'));
+        assert.ok(!r.text.includes('data-wk-owner='));
         assert.ok(!r.text.includes('ov-views.js') && !r.text.includes('wiki-views.js'));
 
         console.log('page-views: public counts, owner real numbers, cached reads, outage fallback and draft exclusion ok');

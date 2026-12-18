@@ -11,9 +11,14 @@ const KIND = 'page';
 const REFS_PER_CALL = 50;
 const TTL_MS = 60_000;
 const TIMEOUT_MS = 2000;
+const STATS_BUDGET_MS = 250;   // one total budget per cold render; a stalled Media never delays the page
+
 
 const pageRef = (page) => ({ service: SERVICE, kind: KIND, id: String(page.id) });
 const refKey = (ref) => `${ref.service}:${ref.kind}:${ref.id}`;
+// `creator` is descriptive attribution for Media's store (so Report can group the owner's pages); it is never trusted
+// for authorization here: decorate() compares the signed-in viewer with the server-side space owner before asking
+// Media for real numbers with Wiki's service token, and the browser never requests real numbers on its own.
 const openRef = (page, space) => {
     const out = { ...pageRef(page), site: SERVICE };
     if (space && typeof space.owner === 'string' && SUBJECT_RE.test(space.owner)) out.creator = space.owner;
@@ -25,23 +30,42 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
     const base = String(config.mediaInternalUrl || '').replace(/\/+$/, '');
     const cache = new Map(); // key -> { at, views }
 
-    async function requestJson(url, headers = {}) {
+    /** Resolve a fetch/json promise within `ms`, aborting the request and returning null when the budget is spent. */
+    function budgeted(promise, ms, ctrl) {
+        return new Promise((resolve) => {
+            let done = false;
+            const timer = setTimeout(() => {
+                if (done) return;
+                done = true;
+                try { ctrl.abort(); } catch { /* */ }
+                resolve(null);
+            }, Math.max(1, ms));
+            if (timer.unref) timer.unref();
+            Promise.resolve(promise).then((value) => {
+                if (done) return;
+                done = true; clearTimeout(timer); resolve(value);
+            }, () => {
+                if (done) return;
+                done = true; clearTimeout(timer); resolve(null);
+            });
+        });
+    }
+
+    async function requestJson(url, headers = {}, deadline = null) {
         if (!base || typeof fetchImpl !== 'function') return null;
+        const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
+        if (!(ms > 0)) return null;
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-        try {
+        const work = (async () => {
             const res = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, signal: ctrl.signal });
             if (!res || !res.ok) return null;
             return await res.json().catch(() => null);
-        } catch {
-            return null;
-        } finally {
-            clearTimeout(timer);
-        }
+        })();
+        return await budgeted(work, ms, ctrl);
     }
 
     /** Public views for these refs (Map key → number), cached per ref for 60 s. */
-    async function publicViews(refs) {
+    async function publicViews(refs, { deadline = null } = {}) {
         const out = new Map();
         if (!base) return out;
         const nowMs = now();
@@ -61,8 +85,9 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         }
         for (let i = 0; i < missing.length; i += REFS_PER_CALL) {
             const chunk = missing.slice(i, i + REFS_PER_CALL);
+            if (deadline != null && deadline <= Date.now()) break;
             const url = `${base}/api/v1/views/counts?refs=${encodeURIComponent(JSON.stringify(chunk))}`;
-            const body = await requestJson(url);
+            const body = await requestJson(url, {}, deadline);
             if (!body || !body.counts || typeof body.counts !== 'object') continue;
             for (const ref of chunk) {
                 const key = refKey(ref);
@@ -77,12 +102,13 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
     }
 
     /** Real numbers for one page (creator/admin/service only on Media's side; Wiki asks only for the owner). */
-    async function realView(ref) {
+    async function realView(ref, deadline = null) {
         if (!base || !tokens || typeof tokens.authHeaders !== 'function') return null;
+        if (deadline != null && deadline <= Date.now()) return null;
         let auth;
         try { auth = await tokens.authHeaders({ audience: 'openvibe.media' }); } catch { return null; }
         const q = `service=${encodeURIComponent(ref.service)}&kind=${encodeURIComponent(ref.kind)}&id=${encodeURIComponent(ref.id)}&real=1`;
-        const body = await requestJson(`${base}/api/v1/views/counts?${q}`, auth);
+        const body = await requestJson(`${base}/api/v1/views/counts?${q}`, auth, deadline);
         const real = body && body.counts && body.counts.real && typeof body.counts.real === 'object' ? body.counts.real : null;
         return real;
     }
@@ -93,18 +119,21 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
      */
     async function decorate(page, space, viewerSubject) {
         const ref = pageRef(page);
+        // Server-side ownership check: only the wiki's recorded owner (whose subject comes from the database, never the
+        // browser's ref) may trigger a real-numbers read; Wiki uses its service token so Media authorizes the service.
+        const owner = !!(viewerSubject && space && typeof space.owner === 'string' && viewerSubject === space.owner);
+        const deadline = Date.now() + STATS_BUDGET_MS;
         let views = null;
         try {
-            const map = await publicViews([ref]);
+            const map = await publicViews([ref], { deadline });
             if (map.has(refKey(ref))) views = map.get(refKey(ref));
         } catch { /* counts are optional */ }
-        const owner = !!(viewerSubject && space && typeof space.owner === 'string' && viewerSubject === space.owner);
         let real = null;
-        if (owner) { try { real = await realView(ref); } catch { /* real numbers are optional */ } }
+        if (owner && Date.now() < deadline) { try { real = await realView(ref, deadline); } catch { /* real numbers are optional */ } }
         return { ref: openRef(page, space), views, real, owner };
     }
 
     return { publicViews, realView, decorate };
 }
 
-module.exports = { createPageViews, pageRef, openRef, refKey, SUBJECT_RE };
+module.exports = { createPageViews, pageRef, openRef, refKey, SUBJECT_RE, STATS_BUDGET_MS };
