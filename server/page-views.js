@@ -96,8 +96,9 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         return out;
     }
 
-    /** Real numbers for one page: Media gates real Wiki refs to the trusted `svc:wiki` service (Media #696) and this
-     * server asks only after verifying the signed-in viewer is the wiki owner from the database. */
+    /** Real numbers for one page: Media gates direct and mixed-service real Wiki reads to the trusted `svc:wiki`
+     * service (paired Media #696), and this server asks only after verifying the signed-in viewer is the wiki owner
+     * from the database. Deploy Media's gate before this real-count path is enabled publicly. */
     async function realView(ref, deadline = null) {
         if (!base || !tokens || typeof tokens.authHeaders !== 'function') return null;
         const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
