@@ -17,6 +17,7 @@ const ssr = require('openvibe-publishing/ssr');
 const sharedSeo = require('openvibe-shared/seo');
 const cache = require('openvibe-shared/cache-policy');
 const { AI_SUMMARY } = require('../render/layout');
+const agentDescriptor = require('../agent-descriptor');
 
 const PER_SITEMAP = 45000;
 // /llms-full.txt is Wiki, so it can be large: the cap must hold, and a page contributes an excerpt
@@ -67,6 +68,21 @@ curl -fsS -H "Accept: text/markdown" "${origin}/" | head -20
             'Preferred-Languages: en',
             `Canonical: ${origin}/.well-known/security.txt`,
             'Policy: https://openvibe.network/security',
+            '',
+        ].join('\n'));
+    });
+
+    // Keep the JSON card and its alias in the Shared agent router. This additive
+    // Markdown entry names the same endpoint as the public agent descriptor.
+    router.get('/.well-known/mcp.md', (_req, res) => {
+        const { name, mcp } = agentDescriptor;
+        setCache(res, 3600).type('text/markdown').send([
+            `# ${name} and MCP`,
+            '',
+            `Public wiki pages, revision history and cited sources are readable at ${origin}.`,
+            `The OpenVibe MCP server is <${mcp.url}> (${mcp.transport}).`,
+            `See the [MCP JSON discovery card](${origin}/.well-known/mcp.json).`,
+            'Every public page also has a Markdown twin at the same address plus ".md".',
             '',
         ].join('\n'));
     });
