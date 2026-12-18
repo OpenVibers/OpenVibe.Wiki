@@ -49,7 +49,7 @@ const REPLY = {
         calls.length = 0;
         let r = await H.req(h, 'GET', '/w/views/viewed-page');
         assert.strictEqual(r.status, 200, r.text.slice(0, 300));
-        assert.ok(r.text.includes(`data-wk-open-ref='{"service":"wiki","kind":"page","id":"${pageId}","site":"wiki","creator":"${alice.subject}"}'`), 'the article names its open view ref and creator');
+        assert.ok(r.text.includes(`data-wk-open-ref='{"service":"wiki","kind":"page","id":"${pageId}","site":"wiki"}'`), 'the article names its open view ref without client-supplied creator attribution');
         assert.ok(r.text.includes('data-wk-view-count') && r.text.includes('data-wk-views="17"'), 'the server renders the public count');
         assert.ok(r.text.includes('>17 views<'), 'the count reads plainly without JavaScript');
         assert.ok(/<script src="\/shared\/ov-views\.js\?v=[0-9a-f]+" defer><\/script>/.test(r.text), 'the shared view client is loaded');
@@ -107,6 +107,29 @@ const REPLY = {
             assert.ok(!r.text.includes('data-wk-views=') && !r.text.includes('data-wk-real-counts'), 'no stalled stats are invented');
             const statsCalls = calls.filter((c) => c.url.includes('/api/v1/views/counts'));
             assert.strictEqual(statsCalls.length, 1, 'an exhausted budget skips the owner real read instead of starting a second wait');
+        }
+
+        // Token acquisition shares the owner stats budget: a slow token cannot overrun the cold render or read Media.
+        {
+            const originalAuth = h.platform.tokenClient.authHeaders.bind(h.platform.tokenClient);
+            let slowAuth;
+            h.platform.tokenClient.authHeaders = async () => {
+                await new Promise((resolve) => { slowAuth = setTimeout(resolve, 450); });
+                return { Authorization: 'Bearer stub-token' };
+            };
+            calls.length = 0;
+            try {
+                const started = Date.now();
+                r = await H.req(h, 'GET', '/w/views/viewed-page', { cookie: ownerCookie });
+                const elapsed = Date.now() - started;
+                assert.strictEqual(r.status, 200);
+                assert.ok(elapsed < 800, `slow token retrieval is bounded with the Media read (${elapsed} ms)`);
+                assert.ok(!r.text.includes('data-wk-real-counts'), 'no stalled real numbers are rendered');
+                assert.ok(!calls.some((c) => c.url.includes('real=1')), 'an expired token budget makes no Media real request');
+            } finally {
+                if (slowAuth) clearTimeout(slowAuth);
+                h.platform.tokenClient.authHeaders = originalAuth;
+            }
         }
 
         // A draft page is not a public article: no view ref, count or tracking scripts.

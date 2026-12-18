@@ -1,11 +1,11 @@
 'use strict';
 /**
  * OpenVibe.Wiki page views (views plan step 5, sweeping the network): every published public page is a ref in
- * OpenVibe.Media's one view store (`wiki:page:<id>`, site `wiki`, creator the wiki owner's subject when known).
- * The shared browser client posts opens; the server reads public counts with a 60 s cache and, for the owner's own
- * page, the real numbers from Media's internal API using Wiki's service principal.
+ * OpenVibe.Media's one view store (`wiki:page:<id>`, site `wiki`). The shared browser client posts opens without any
+ * creator attribution (Media's direct real reads must not trust client-supplied ownership); the server reads public
+ * counts with a 60 s cache and, for the owner's own page, the real numbers from Media's internal API using Wiki's
+ * service principal after verifying ownership against the database.
  */
-const SUBJECT_RE = /^usr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const SERVICE = 'wiki';
 const KIND = 'page';
 const REFS_PER_CALL = 50;
@@ -16,14 +16,9 @@ const STATS_BUDGET_MS = 250;   // one total budget per cold render; a stalled Me
 
 const pageRef = (page) => ({ service: SERVICE, kind: KIND, id: String(page.id) });
 const refKey = (ref) => `${ref.service}:${ref.kind}:${ref.id}`;
-// `creator` is descriptive attribution for Media's store (so Report can group the owner's pages); it is never trusted
-// for authorization here: decorate() compares the signed-in viewer with the server-side space owner before asking
-// Media for real numbers with Wiki's service token, and the browser never requests real numbers on its own.
-const openRef = (page, space) => {
-    const out = { ...pageRef(page), site: SERVICE };
-    if (space && typeof space.owner === 'string' && SUBJECT_RE.test(space.owner)) out.creator = space.owner;
-    return out;
-};
+// The browser ref carries no `creator`: real Wiki numbers are restricted to the trusted Wiki service token until
+// Media can verify ownership itself; ownership here is always checked server-side against the database.
+const openRef = (page) => ({ ...pageRef(page), site: SERVICE });
 
 function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, now = () => Date.now(), ttlMs = TTL_MS } = {}) {
     // Server-side reads use the internal address only; without it the shared browser client still reads public counts.
@@ -104,9 +99,12 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
     /** Real numbers for one page (creator/admin/service only on Media's side; Wiki asks only for the owner). */
     async function realView(ref, deadline = null) {
         if (!base || !tokens || typeof tokens.authHeaders !== 'function') return null;
+        const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
+        if (!(ms > 0)) return null;
+        // Token acquisition and the Media read share the one deadline: a slow token can never overrun the render budget.
+        const auth = await budgeted(Promise.resolve().then(() => tokens.authHeaders({ audience: 'openvibe.media' })), ms, new AbortController());
+        if (!auth) return null;
         if (deadline != null && deadline <= Date.now()) return null;
-        let auth;
-        try { auth = await tokens.authHeaders({ audience: 'openvibe.media' }); } catch { return null; }
         const q = `service=${encodeURIComponent(ref.service)}&kind=${encodeURIComponent(ref.kind)}&id=${encodeURIComponent(ref.id)}&real=1`;
         const body = await requestJson(`${base}/api/v1/views/counts?${q}`, auth, deadline);
         const real = body && body.counts && body.counts.real && typeof body.counts.real === 'object' ? body.counts.real : null;
@@ -130,10 +128,10 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         } catch { /* counts are optional */ }
         let real = null;
         if (owner && Date.now() < deadline) { try { real = await realView(ref, deadline); } catch { /* real numbers are optional */ } }
-        return { ref: openRef(page, space), views, real, owner };
+        return { ref: openRef(page), views, real, owner };
     }
 
     return { publicViews, realView, decorate };
 }
 
-module.exports = { createPageViews, pageRef, openRef, refKey, SUBJECT_RE, STATS_BUDGET_MS };
+module.exports = { createPageViews, pageRef, openRef, refKey, STATS_BUDGET_MS };
