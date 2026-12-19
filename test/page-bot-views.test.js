@@ -28,16 +28,21 @@ const waitFor = async (fn, ms = 1000) => {
             .map(crawlerAgent),
         ['Googlebot', 'bingbot', 'GPTBot', 'ClaudeBot', 'Discordbot', 'Twitterbot', 'facebookexternalhit', 'Slackbot', 'TelegramBot', 'SomeNewBot'],
     );
+    assert.deepStrictEqual(
+        ['ChatGPT-User/1.0', 'Claude-User/1.0', 'Perplexity-User/1.0', 'meta-externalagent/1.1', 'Google-Extended'].map(crawlerAgent),
+        ['ChatGPT-User', 'Claude-User', 'Perplexity-User', 'meta-externalagent', 'Google-Extended'],
+        'pointed AI crawlers keep distinct names',
+    );
     assert.strictEqual(crawlerAgent(BROWSER), null, 'a person\'s browser is never a bot');
     assert.strictEqual(crawlerAgent(''), null);
 
-    // noteBotView: fire-and-forget, once per agent and page an hour, failures swallowed.
+    // noteBotView: fire-and-forget, once per accepted agent and page an hour, failures retried.
     {
         const pv = createPageViews({ config: { mediaInternalUrl: 'http://media.test' }, fetchImpl: async () => ({ ok: true }), tokens: { authHeaders: async () => ({ Authorization: 'Bearer stub-token' }) } });
         const sent = [];
         let clock = 1_700_000_000_000;
         const req = (ua) => ({ method: 'GET', headers: { 'user-agent': ua } });
-        const send = async (...args) => { sent.push(args); };
+        const send = async (...args) => { sent.push(args); return true; };
         assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_1' }, { send, now: () => clock }), true);
         await tick();
         assert.deepStrictEqual(sent, [['pg_1', 'Googlebot']]);
@@ -49,12 +54,80 @@ const waitFor = async (fn, ms = 1000) => {
         assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_2' }, { send, now: () => clock }), true, 'another page');
         await tick();
         assert.strictEqual(sent.length, 2);
+
+        // Distinct pointed AI crawlers on the same page are separate views, not one shared 'bot'.
+        for (const ua of ['ChatGPT-User/1.0', 'Claude-User/1.0', 'Perplexity-User/1.0']) {
+            assert.strictEqual(pv.noteBotView(req(ua), { id: 'pg_ai' }, { send, now: () => clock }), true, ua);
+            await tick();
+        }
+        const aiAgents = sent.slice(2).map((x) => x[1]);
+        assert.deepStrictEqual(aiAgents, ['ChatGPT-User', 'Claude-User', 'Perplexity-User']);
+
+        // A failed, rejected or unaccepted send does not consume the hourly slot.
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_3' }, { send: async () => false, now: () => clock }), true);
+        await tick();
         assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_3' }, { send: async () => { throw new Error('Media down'); }, now: () => clock }), true);
         await tick();
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_3' }, { send, now: () => clock }), true, 'a failed attempt can be retried');
+        await tick();
+        assert.strictEqual(sent.filter((x) => x[0] === 'pg_3').length, 1);
+
+        // In-flight sends for the same agent and page coalesce into one request.
+        let release;
+        let inFlightSends = 0;
+        const slow = async () => { inFlightSends++; return await new Promise((resolve) => { release = resolve; }); };
+        assert.strictEqual(pv.noteBotView(req(BING), { id: 'pg_4' }, { send: slow, now: () => clock }), true);
+        await tick();
+        assert.strictEqual(pv.noteBotView(req(BING), { id: 'pg_4' }, { send: slow, now: () => clock }), false, 'the in-flight send is coalesced');
+        assert.strictEqual(inFlightSends, 1);
+        release(true);
+        await tick(); await tick();
+        assert.strictEqual(pv.noteBotView(req(BING), { id: 'pg_4' }, { send: slow, now: () => clock }), false, 'accepted in-flight send marks the hour');
+
         clock += pvModule.BOT_VIEW_GAP_MS + 1;
         assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_1' }, { send, now: () => clock }), true, 'an hour later sends again');
         await tick();
+        assert.strictEqual(sent.filter((x) => x[0] === 'pg_1').length, 2);
+    }
+
+    // The seen map is bounded: with room for two keys, the oldest accepted entry is evicted, so a
+    // crawl of fresh keys never scans the whole map or grows without limit.
+    {
+        const pv = createPageViews({ config: { mediaInternalUrl: 'http://media.test' }, fetchImpl: async () => ({ ok: true }), tokens: { authHeaders: async () => ({ Authorization: 'Bearer stub-token' }) }, botMaxKeys: 2 });
+        const sent = [];
+        const req = (ua) => ({ method: 'GET', headers: { 'user-agent': ua } });
+        const send = async (...args) => { sent.push(args); return true; };
+        const clock = 1_700_000_000_000;
+        for (const id of ['pg_a', 'pg_b', 'pg_c']) {
+            assert.strictEqual(pv.noteBotView(req(GOOGLE), { id }, { send, now: () => clock }), true);
+            await tick();
+        }
         assert.strictEqual(sent.length, 3);
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_a' }, { send, now: () => clock }), true, 'the oldest key was evicted from the bounded map');
+        await tick();
+        assert.strictEqual(sent.length, 4);
+    }
+
+    // recordBotView only accepts a Media 200 whose event result was accepted: true.
+    {
+        const seen = [];
+        const pv = createPageViews({
+            config: { mediaInternalUrl: 'http://media.test' },
+            fetchImpl: async (url, init) => {
+                seen.push(JSON.parse(init.body));
+                const accepted = seen.length > 1;
+                return new Response(JSON.stringify({ results: [{ accepted, counted: false, public: true, reason: 'bot' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            },
+            tokens: { authHeaders: async () => ({ Authorization: 'Bearer stub-token' }) },
+        });
+        const req = (ua) => ({ method: 'GET', headers: { 'user-agent': ua } });
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), true);
+        await waitFor(() => seen.length === 1);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), true, 'accepted:false does not consume the hourly slot');
+        await waitFor(() => seen.length === 2);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), false, 'accepted:true marks the hour');
     }
 
     const posts = [];
