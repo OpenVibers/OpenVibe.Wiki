@@ -50,16 +50,21 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
     const realEnabled = config.viewsReal === true;
     const cache = new Map(); // key -> { at, views }
 
+    const remaining = (budget) => budget == null ? TIMEOUT_MS
+        : budget.exhausted ? 0 : Math.min(TIMEOUT_MS, budget.deadline - performance.now());
+
     /** Resolve a fetch/json promise within `ms`, aborting the request and returning null when the budget is spent. */
-    function budgeted(promise, ms, ctrl) {
+    function budgeted(promise, ms, ctrl, budget) {
         return new Promise((resolve) => {
             let done = false;
             const timer = setTimeout(() => {
                 if (done) return;
                 done = true;
+                // Once the timer fires, a slightly early clock sample must not restart optional work.
+                if (budget) budget.exhausted = true;
                 try { ctrl.abort(); } catch { /* */ }
                 resolve(null);
-            }, Math.max(1, ms));
+            }, Math.max(1, Math.ceil(ms)));
             if (timer.unref) timer.unref();
             Promise.resolve(promise).then((value) => {
                 if (done) return;
@@ -71,9 +76,9 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         });
     }
 
-    async function requestJson(url, headers = {}, deadline = null) {
+    async function requestJson(url, headers = {}, budget = null) {
         if (!base || typeof fetchImpl !== 'function') return null;
-        const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
+        const ms = remaining(budget);
         if (!(ms > 0)) return null;
         const ctrl = new AbortController();
         const work = (async () => {
@@ -81,11 +86,11 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
             if (!res || !res.ok) return null;
             return await res.json().catch(() => null);
         })();
-        return await budgeted(work, ms, ctrl);
+        return await budgeted(work, ms, ctrl, budget);
     }
 
     /** Public views for these refs (Map key → number), cached per ref for 60 s. */
-    async function publicViews(refs, { deadline = null } = {}) {
+    async function publicViews(refs, { budget = null } = {}) {
         const out = new Map();
         if (!base) return out;
         const nowMs = now();
@@ -105,9 +110,9 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         }
         for (let i = 0; i < missing.length; i += REFS_PER_CALL) {
             const chunk = missing.slice(i, i + REFS_PER_CALL);
-            if (deadline != null && deadline <= Date.now()) break;
+            if (!(remaining(budget) > 0)) break;
             const url = `${base}/api/v1/views/counts?refs=${encodeURIComponent(JSON.stringify(chunk))}`;
-            const body = await requestJson(url, {}, deadline);
+            const body = await requestJson(url, {}, budget);
             if (!body || !body.counts || typeof body.counts !== 'object') continue;
             for (const ref of chunk) {
                 const key = refKey(ref);
@@ -124,16 +129,15 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
     /** Real numbers for one page: Media gates direct and mixed-service real Wiki reads to the trusted `svc:wiki`
      * service (paired Media #696), and this server asks only after verifying the signed-in viewer is the wiki owner
      * from the database. Deploy Media's gate before this real-count path is enabled publicly. */
-    async function realView(ref, deadline = null) {
+    async function realView(ref, budget = null) {
         if (!realEnabled || !base || !tokens || typeof tokens.authHeaders !== 'function') return null;
-        const ms = deadline == null ? TIMEOUT_MS : Math.min(TIMEOUT_MS, deadline - Date.now());
+        const ms = remaining(budget);
         if (!(ms > 0)) return null;
         // Token acquisition and the Media read share the one deadline: a slow token can never overrun the render budget.
-        const auth = await budgeted(Promise.resolve().then(() => tokens.authHeaders({ audience: 'openvibe.media' })), ms, new AbortController());
-        if (!auth) return null;
-        if (deadline != null && deadline <= Date.now()) return null;
+        const auth = await budgeted(Promise.resolve().then(() => tokens.authHeaders({ audience: 'openvibe.media' })), ms, new AbortController(), budget);
+        if (!auth || !(remaining(budget) > 0)) return null;
         const q = `service=${encodeURIComponent(ref.service)}&kind=${encodeURIComponent(ref.kind)}&id=${encodeURIComponent(ref.id)}&real=1`;
-        const body = await requestJson(`${base}/api/v1/views/counts?${q}`, auth, deadline);
+        const body = await requestJson(`${base}/api/v1/views/counts?${q}`, auth, budget);
         const real = body && body.counts && body.counts.real && typeof body.counts.real === 'object' ? body.counts.real : null;
         return real;
     }
@@ -147,14 +151,14 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         // Server-side ownership check: only the wiki's recorded owner (whose subject comes from the database, never the
         // browser's ref) may trigger a real-numbers read; Wiki uses its service token so Media authorizes the service.
         const owner = !!(viewerSubject && space && typeof space.owner === 'string' && viewerSubject === space.owner);
-        const deadline = Date.now() + STATS_BUDGET_MS;
+        const budget = { deadline: performance.now() + STATS_BUDGET_MS, exhausted: false };
         let views = null;
         try {
-            const map = await publicViews([ref], { deadline });
+            const map = await publicViews([ref], { budget });
             if (map.has(refKey(ref))) views = map.get(refKey(ref));
         } catch { /* counts are optional */ }
         let real = null;
-        if (owner && realEnabled && Date.now() < deadline) { try { real = await realView(ref, deadline); } catch { /* real numbers are optional */ } }
+        if (owner && realEnabled && remaining(budget) > 0) { try { real = await realView(ref, budget); } catch { /* real numbers are optional */ } }
         return { ref: openRef(page), views, real, owner };
     }
 

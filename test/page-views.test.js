@@ -4,6 +4,8 @@
  * shared browser client open tracking and the server count element on published public articles.
  */
 const assert = require('assert');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
 const H = require('./helpers');
 
 const REPLY = {
@@ -13,6 +15,44 @@ const REPLY = {
 };
 
 (async () => {
+    // Reproduce an expired timer while the clock still looks in-budget: never start the owner auth
+    // or real Media fetch once the public timeout has fired (independent of wall clock granularity).
+    {
+        const timers = new Set();
+        const isolated = { exports: {} };
+        runInNewContext(readFileSync(require.resolve('../server/page-views'), 'utf8'), {
+            module: isolated, require, AbortController,
+            Date: { now: () => 10_000 }, performance: { now: () => 1_000 },
+            setTimeout(run) { const timer = { run }; timers.add(timer); return timer; },
+            clearTimeout(timer) { timers.delete(timer); },
+        });
+        let authCalls = 0, realCalls = 0, publicSignal;
+        const viewCounts = isolated.exports.createPageViews({
+            config: { mediaInternalUrl: 'http://media.test', viewsReal: true },
+            tokens: { authHeaders: async () => { authCalls++; return { Authorization: 'Bearer stub-token' }; } },
+            fetchImpl: async (url, { signal }) => {
+                if (new URL(url).searchParams.has('real')) {
+                    realCalls++;
+                    return { ok: true, json: async () => ({ counts: { real: { people: 7 } } }) };
+                }
+                publicSignal = signal;
+                return await new Promise(() => {});
+            },
+        });
+        const awaiting = viewCounts.decorate({ id: 'pg_budget' }, { owner: 'test-owner' }, 'test-owner');
+        assert.strictEqual(timers.size, 1, 'exactly the public read is pending');
+        const timer = timers.values().next().value;
+        timers.delete(timer);
+        timer.run();
+        const result = await awaiting;
+        assert.ok(publicSignal.aborted, 'the timed-out public request is aborted');
+        assert.strictEqual(authCalls, 0, 'the public timeout spent the owner authentication budget');
+        assert.strictEqual(realCalls, 0, 'a public timeout must not start a second Media read');
+        assert.strictEqual(result.views, null);
+        assert.strictEqual(result.real, null);
+        assert.strictEqual(result.owner, true);
+    }
+
     const calls = [];
     let mediaUp = true;
     let pageId = null;
