@@ -183,7 +183,8 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
             if (!res || !res.ok) return false;
             const body = await res.json().catch(() => null);
             const result = body && Array.isArray(body.results) ? body.results[0] : null;
-            return !!(result && result.accepted === true);
+            // Media answers accepted:true with reason 'error' when its own store write fails; that attempt did not record the view.
+            return !!(result && result.accepted === true && result.reason !== 'error');
         } catch { return false; } finally { clearTimeout(timer); }
     }
 

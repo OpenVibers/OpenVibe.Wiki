@@ -108,26 +108,35 @@ const waitFor = async (fn, ms = 1000) => {
         assert.strictEqual(sent.length, 4);
     }
 
-    // recordBotView only accepts a Media 200 whose event result was accepted: true.
+    // recordBotView only accepts a Media 200 whose event result was recorded (not accepted:false and not reason 'error').
     {
         const seen = [];
+        const replies = [
+            { accepted: false, public: false, reason: 'how' },
+            { accepted: true, public: false, reason: 'error' },
+            { accepted: true, public: true, reason: 'bot' },
+        ];
         const pv = createPageViews({
             config: { mediaInternalUrl: 'http://media.test' },
             fetchImpl: async (url, init) => {
                 seen.push(JSON.parse(init.body));
-                const accepted = seen.length > 1;
-                return new Response(JSON.stringify({ results: [{ accepted, counted: false, public: true, reason: 'bot' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                const reply = replies[Math.min(seen.length - 1, replies.length - 1)];
+                return new Response(JSON.stringify({ results: [{ counted: false, ...reply }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
             },
             tokens: { authHeaders: async () => ({ Authorization: 'Bearer stub-token' }) },
         });
         const req = (ua) => ({ method: 'GET', headers: { 'user-agent': ua } });
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
         assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), true);
         await waitFor(() => seen.length === 1);
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await settle();
         assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), true, 'accepted:false does not consume the hourly slot');
         await waitFor(() => seen.length === 2);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), false, 'accepted:true marks the hour');
+        await settle();
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), true, 'accepted:true with reason:error does not consume the hourly slot');
+        await waitFor(() => seen.length === 3);
+        await settle();
+        assert.strictEqual(pv.noteBotView(req(GOOGLE), { id: 'pg_accept' }), false, 'a recorded bot result (including a duplicate) marks the hour');
     }
 
     const posts = [];
