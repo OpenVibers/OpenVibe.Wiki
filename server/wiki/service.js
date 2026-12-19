@@ -1311,11 +1311,17 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          * published revision.
          */
         async aiEditorQueue({ limit = 3 } = {}) {
+            // Read claim generations before verdicts so a finisher invalidates stale queue snapshots.
+            const retries = await db.prepare(`SELECT r.* FROM wiki_ai_editor_retries r JOIN wiki_pages p
+                ON p.id = r.page_id AND p.published_revision = r.revision`).all();
+            const byPage = new Map(retries.map((r) => [r.page_id, r]));
             const out = [];
             const rows = await expandPublished(await q.allPublishedPublic.all());
             // Never reviewed first, oldest first; a rejection due again after them.
             rows.sort((a, b) => (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
             for (const x of rows) {
+                const retry = byPage.get(x.page.id);
+                if (retry && Number(retry.not_before) > now()) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
                 if (!rec || !(rec.mode === 'ai' || aiAssistedImport(rec) || rec.stubProvider)) continue;
                 if (x.reviews.person) continue;
@@ -1324,23 +1330,40 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 const ai = x.reviews.ai_editor;
                 if (ai && (ai.decision === 'approved' || !(Date.parse(ai.reviewedAt) < now() - REVIEW_AGAIN_MS))) continue;
                 const [cites] = await citations.forRevisions([{ entityId: x.page.id, revision: x.page.published_revision }]);
-                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [] });
+                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [], previousClaim: retry ? retry.claim_id : null });
                 if (out.length >= limit) break;
             }
             return out;
+        },
+
+        // Five minutes covers source fetching and a three-minute AI call. No transaction spans I/O.
+        async claimAiEditorReview(pageId, revision, previousClaim, claimId) {
+            const at = now();
+            return await db.prepare(`INSERT INTO wiki_ai_editor_retries (page_id, revision, not_before, claim_id)
+                VALUES (?, ?, ?, ?) ON CONFLICT (page_id, revision) DO UPDATE
+                SET not_before = EXCLUDED.not_before, claim_id = EXCLUDED.claim_id
+                WHERE wiki_ai_editor_retries.claim_id = ? AND wiki_ai_editor_retries.not_before <= ?
+                RETURNING failures`).get(pageId, revision, at + 5 * 60_000, claimId, previousClaim, at);
+        },
+
+        async deferAiEditorReview(pageId, revision, claimId, failures, delay) {
+            await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = ?
+                WHERE page_id = ? AND revision = ? AND claim_id = ?`).run(failures, now() + delay, pageId, revision, claimId);
         },
 
         /**
          * The AI editor's verdict on one published revision, under svc:wiki.ai-editor (internal, never on HTTP): the same
          * record and index update as a review over the API by a principal holding wiki.review.ai_editor.
          */
-        async recordAiEditorReview(pageId, revision, { decision, note = null } = {}) {
+        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null } = {}) {
             if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
             const page = await q.pageById.get(pageId);
             if (!page || page.state === 'deleted') fail(404, 'page.not_found', 'No such page');
             const n = Number(revision);
             const actor = { kind: 'service', service: 'svc:wiki.ai-editor', subject: null };
             return await tx(async () => {
+                if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = 0, not_before = 0, claim_id = 'done:' || claim_id
+                    WHERE page_id = ? AND revision = ? AND claim_id = ? RETURNING page_id`).get(pageId, n, claimId)) return null;
                 const b = await before(page);
                 const review = await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note });
                 if (page.state === 'published' && page.published_revision === n) await sync(b, page.id, actor, { updatedIfIndexChanged: true });
