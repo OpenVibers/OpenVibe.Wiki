@@ -11,7 +11,7 @@
   "sdk": "openvibe-sdk v0.221.0",
   "shared": "openvibe-shared v4.464.0",
   "packages": [
-    "openvibe-publishing v1.10.1",
+    "openvibe-publishing v1.12.0",
     "openvibe-shared v4.464.0",
     "openvibe-sdk v0.221.0"
   ],
@@ -46,5 +46,5 @@
     "per-actor limits (openvibe-sdk/limits)"
   ],
   "database": "PostgreSQL ov_wiki (ADR-035), schema migrations/0001_initial.sql",
-  "updated": "2026-12-18"
+  "updated": "2026-12-19"
 }
