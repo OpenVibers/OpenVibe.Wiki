@@ -23,8 +23,13 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.deepStrictEqual(paragraphsOf('# Title\n\n| a | b |\n|---|---|\n\nA paragraph about [OpenVibe](https://openvibe.network) that is long enough.\n\n![x](y)'),
             [{ text: 'A paragraph about OpenVibe that is long enough.', citations: [] }]);
 
-        const queue = await h.svc.aiEditorQueue({ limit: 100 });
-        assert.ok(queue.length >= 3, `AI-imported pages wait (${queue.length})`);
+        const waitingPages = await h.svc.aiEditorQueue({ limit: 100 });
+        // Seeded pages share a clock time and sort by their random IDs. Use a known slug-prefix
+        // pair so an indexable sibling cannot be mistaken for the rejected URL in the sitemap.
+        const approved = waitingPages.find(({ page }) => page.slug === 'openvibe-mediahub');
+        const rejected = waitingPages.find(({ page }) => page.slug === 'openvibe-media');
+        assert.ok(approved && rejected && waitingPages.length >= 3, 'the seeded prefix pair and other AI imports are queued');
+        const queue = [approved, rejected, ...waitingPages.filter((row) => row !== approved && row !== rejected)];
 
         const calls = [];
         const failFor = new Map();   // page id -> the error code its review runs fail with
@@ -69,9 +74,19 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         // The absence of a review is not a hold, but a recorded rejection must be.
         const second = queue[1];
         const secondPath = `/w/${second.space.slug}/${second.page.slug}`;
+        const secondUrl = h.svc.pageUrl(second.space, second.page);
+        const firstUrl = h.svc.pageUrl(first.space, first.page);
+        assert.ok(firstUrl !== secondUrl && firstUrl.startsWith(secondUrl), 'a distinct indexable URL has the rejected URL as its prefix');
+        const sitemap = async () => {
+            const response = await H.req(h, 'GET', '/sitemaps/pages-1.xml');
+            assert.strictEqual(response.status, 200);
+            return response.text;
+        };
         const publicBefore = await H.req(h, 'GET', `${secondPath}.json`);
         assert.strictEqual(publicBefore.json.indexability.indexable, true);
-        assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes(secondPath));
+        const beforeSitemap = await sitemap();
+        assert.ok(beforeSitemap.includes(`<loc>${secondUrl}</loc>`), 'an undecided import has its own entry');
+        assert.ok(beforeSitemap.includes(`<loc>${firstUrl}</loc>`), 'the approved sibling has its own entry');
         verdict = 'rejected';
         assert.strictEqual(await editor.reviewOne(second), 'rejected');
         const held = await H.req(h, 'GET', secondPath);
@@ -80,7 +95,9 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         const heldJson = await H.req(h, 'GET', `${secondPath}.json`);
         assert.deepStrictEqual(heldJson.json.indexability, { indexable: false, reasons: ['ai_generated_unreviewed'] });
         assert.strictEqual(heldJson.json.authorship.reviews.ai_editor.decision, 'rejected');
-        assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes(secondPath));
+        const afterSitemap = await sitemap();
+        assert.ok(!afterSitemap.includes(`<loc>${secondUrl}</loc>`), 'rejecting the revision removes its exact sitemap entry');
+        assert.ok(afterSitemap.includes(`<loc>${firstUrl}</loc>`), 'the approved sibling remains in the sitemap');
         assert.ok((await H.outbox(h)).some((e) => e.event_type === 'wiki.index_document.deleted' && e.subject.id === second.page.id));
 
         // No source with text (not our GitHub, no quote): rejected without asking the model.
