@@ -56,6 +56,12 @@ const jsonRes = (body, ok = true, status = 200) => ({ ok, status, json: async ()
     await assert.rejects(empty.list(), /down/);
     const badStatus = createTermsClient({ networkUrl: 'https://network.test', fetchImpl: async () => jsonRes({}, false, 503) });
     await assert.rejects(badStatus.list(), /503/);
+    // Simultaneous stale callers coalesce into one refresh (follow-up to Wiki#520).
+    let slowCalls = 0;
+    const slow = createTermsClient({ networkUrl: 'https://network.test', ttlMs: 60000, now: () => now, fetchImpl: async () => { slowCalls++; await new Promise((r) => setTimeout(r, 40)); return jsonRes(TERMS); } });
+    const results = await Promise.all([slow.list(), slow.list(), slow.list(), slow.list(), slow.list()]);
+    assert.equal(slowCalls, 1, 'simultaneous refreshes coalesce into one fetch');
+    assert.ok(results.every((r) => r === results[0]), 'every caller gets the same refreshed entry');
 
     // Renderer: kind order, label order, escaping, honest empty state.
     const page = String(views.glossaryPage({ version: 'v9', terms: [
