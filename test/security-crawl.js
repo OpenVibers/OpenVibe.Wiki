@@ -82,11 +82,21 @@ function leaks(res, needles) {
 }
 
 /**
+ * The number of requests this repo's GET crawl asks at a time. The crawl asks GET_CONCURRENCY
+ * requests at a time (one person at a time). This number is this repo's own measurement - the PR body
+ * of the change that added this file carries the measurement behind them - and
+ * test/security-crawl-concurrency.test.js measures the requests really in flight against it, so the
+ * claim cannot drift from the code again. The write half of this suite is not asked here: it is a loop
+ * in test/security-secrets.test.js, and that file names and counts its own requests in flight.
+ */
+const GET_CONCURRENCY = 6;
+
+/**
  * GET every path as every person ({ who: token | null }) through helpers.req, with the session
  * cookie and the bearer token. `needlesFor(who)` names what that person must never see.
  * Resolves { found, answered, statuses }.
  */
-async function crawl(h, req, paths, people, needlesFor, { concurrency = 6 } = {}) {
+async function crawl(h, req, paths, people, needlesFor, { concurrency = GET_CONCURRENCY } = {}) {
     const found = [];
     const statuses = {};
     let answered = 0;
@@ -154,4 +164,4 @@ async function crawlWrites(t, app, values, people, needles, { concurrency = 1, b
     }));
     return { found, answered, asked, missed, expected: tasks.length, statuses };
 }
-module.exports = { writePaths, crawlWrites, listRoutes, expand, getPaths, leaks, crawl };
+module.exports = { GET_CONCURRENCY, writePaths, crawlWrites, listRoutes, expand, getPaths, leaks, crawl };

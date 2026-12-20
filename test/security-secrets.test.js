@@ -75,6 +75,12 @@ const SECRETS = {
             let expected = 0;
             let answered = 0;
             const missed = [];
+            // The write half of this suite asks one broken body at a time: this loop, one request after
+            // the other. The number is named here and the requests in flight are counted below, so the
+            // claim cannot drift from the code.
+            const WRITE_CONCURRENCY = 1;
+            let writeInFlight = 0;
+            let writeMostInFlight = 0;
             const values = (name) => (name === 'space' ? ['notes'] : name === 'slug' ? ['open-page'] : [page.id]);
             for (const route of listRoutes(h.app)) {
                 const methods = route.methods.filter((m) => ['post', 'put', 'patch', 'delete'].includes(m));
@@ -83,10 +89,13 @@ const SECRETS = {
                         for (const token of [null, people.owner]) {
                             for (const raw of ['{"broken": ', JSON.stringify({ title: 'x', body: H.LONG, media_id: 'med_x', citations: cite, decision: 'approve', visibility: 'public' })]) {
                             expected++;
+                            writeInFlight++;
+                            if (writeInFlight > writeMostInFlight) writeMostInFlight = writeInFlight;
                                 let res;
                                 try {
                                     res = await fetch(h.base + p, { method: method.toUpperCase(), headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}`, cookie: `ov_token=${token}` } : {}), origin: 'http://wiki.test' }, body: raw, redirect: 'manual' });
                                 } catch (e) { res = { status: 0, text: '', headers: {} }; missed.push(method + ' ' + p); }
+                                writeInFlight--;
                                 asked++;
                                 if (res.status) answered++;
                                 const text = await res.text();
@@ -97,6 +106,7 @@ const SECRETS = {
                 }
             }
             assert.equal(asked, expected, `every write route, method and path was asked as every token, with every body (${asked} of ${expected})`);
+            assert.equal(writeMostInFlight, WRITE_CONCURRENCY, 'the write half asks ' + WRITE_CONCURRENCY + ' broken body at a time (' + writeMostInFlight + ' in flight)');
             assert.equal(answered, asked, `every write request got a response (${answered} of ${asked})`);
             assert.deepStrictEqual(missed, [], `every write request reached the app and its answer could be read: ${missed.join(", ")}`);
             process.stdout.write(`  ${asked} write requests: every write route, method and path, as every token and with every body
