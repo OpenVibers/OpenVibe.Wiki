@@ -115,6 +115,26 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
     // A word diff of two very different 200,000-character revisions costs a few hundred ms of CPU
     // and tens of MB (openvibe-publishing/diff caps the search at 4000 edits): per address, not per crawl.
     app.get(['/w/:space/:slug/diff/:a/:b', '/api/v1/pages/:id/diff'], limiter(60000, 30));
+    // The site's own feed list (openvibe-shared/feed-source; plan §10c feed coverage v2): Network's one
+    // reader polls GET /api/v1/feed/public on every open site. The list is the newest published public
+    // pages under the same rules as /recent (svc.recentChanges: published pages in public spaces only).
+    // Mounted before the API limiter and router, which answer their own errors for paths they do not know.
+    {
+        const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+        app.get(FEED_PATH, createFeedSource({
+            site: 'wiki', siteName: 'Wiki', origin: 'https://openvibe.wiki',
+            list: async ({ limit }) => {
+                const rows = await svc.recentChanges(limit);
+                return rows.map((x) => ({
+                    id: x.page.id, type: 'wiki', kind: 'wiki',
+                    title: x.page.title,
+                    text: x.rev && x.rev.fields && x.rev.fields.summary ? x.rev.fields.summary : undefined,
+                    url: `https://openvibe.wiki/w/${encodeURIComponent(x.space.slug)}/${encodeURIComponent(x.page.slug)}`,
+                    at: x.page.revision_published_at == null ? null : new Date(Number(x.page.revision_published_at)).toISOString(),
+                }));
+            },
+        }));
+    }
     app.use('/api/', limiter(60000, 300));
     // Per-actor limits (http/actor-limits.js) on /api/v1 and the editing forms, counted once each router
     // resolved req.actor; the per-address limits here stay. limitsNow: the limiter's clock (tests).
