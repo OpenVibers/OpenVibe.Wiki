@@ -10,6 +10,8 @@
 const assert = require('assert');
 const { crawl } = require('./security-crawl');
 
+const ORIGIN = 'https://openvibe.example';
+
 (async () => {
     const dead = async () => { throw new Error('the socket died before the answer'); };
     const alive = async () => ({ status: 200, text: 'ok', headers: {} });
