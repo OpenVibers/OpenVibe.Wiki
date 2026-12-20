@@ -27,8 +27,14 @@ function cleanTerm(t) {
 
 function createTermsClient({ networkUrl, fetchImpl = null, ttlMs = 10 * 60 * 1000, timeoutMs = 5000, now = Date.now } = {}) {
     let cache = null; // { at, version, terms }
+    let inflight = null; // the one refresh in flight; simultaneous stale callers share it
     async function list() {
         if (cache && now() - cache.at < ttlMs) return cache;
+        if (inflight) return inflight;
+        inflight = refresh().finally(() => { inflight = null; });
+        return inflight;
+    }
+    async function refresh() {
         const fetchFn = fetchImpl || globalThis.fetch;
         try {
             const res = await fetchFn(`${networkUrl}/api/v1/terms`, {
