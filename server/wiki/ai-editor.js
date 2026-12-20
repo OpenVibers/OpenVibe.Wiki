@@ -82,6 +82,8 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
         // The key names what is checked (a README that changed is a new question; the same text, the same answer) and
         // the try (a failed run is never asked for again under its own key).
         const what = crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
+        // A new publication or lost lease while fetching sources cancels this dispatch.
+        if (!await svc.aiEditorReviewIsCurrent(x.page.id, n, claimId)) return null;
         let r;
         try {
             r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000 });
