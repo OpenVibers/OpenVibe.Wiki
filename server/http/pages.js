@@ -43,6 +43,8 @@ const content = require('../wiki/content');
 const { actorMiddleware, resolveCitations, resolveBundleCitations, citationsFromForm } = require('./common');
 const importer = require('../wiki/import');
 const { createFrameGroups } = require('./frame-groups');
+const { createTermsClient } = require('../wiki/terms');
+const sharedSeo = require('openvibe-shared/seo');
 
 // What the home says in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
@@ -222,6 +224,14 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
 
     router.get('/updates', (req, res) => send(req, res, 200, frame.updatesBody({ service: 'wiki', siteName: 'OpenVibe.Wiki' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`, { title: 'What shipped on OpenVibe.Wiki', robots: 'index, follow', cache: 'public', path: '/updates' }));
     router.get('/recent', wrap(async (req, res) => send(req, res, 200, views.recentPage({ items: await svc.recentChanges(100) }), { title: 'Recent changes', robots: 'noindex, follow', cache: 'public', active: 'recent' })));
+    const termsClient = createTermsClient({ networkUrl: config.networkUrl });
+    router.get('/glossary', wrap(async (req, res) => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch { return errorPage(req, res, 503, 'Glossary unavailable', 'The network term registry could not be read just now. Please try again in a few minutes.'); }
+        const jsonLd = [sharedSeo.jsonLd.itemList('OpenVibe glossary', data.terms.slice(0, 50).map((term) => ({ name: term.label, url: term.url })), { url: `${config.baseUrl}/glossary` })];
+        return send(req, res, 200, views.glossaryPage(data), { title: 'Glossary', robots: 'index, follow', cache: 'public', path: '/glossary', jsonLd });
+    }));
     router.get('/search', wrap(async (req, res) => {
         const query = String(req.query.q || '').slice(0, 200);
         send(req, res, 200, views.searchPage({ query, results: query ? await svc.search(query, req.actor) : [] }), { title: query ? `Search: ${query}` : 'Search', robots: 'noindex, follow', query, active: 'search' });

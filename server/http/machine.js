@@ -113,7 +113,7 @@ curl -fsS -H "Accept: text/markdown" "${origin}/" | head -20
         const newest = Math.max(0, ...spaces.map((x) => x.lastmod || 0));
         // 12-15 (the owner: "anything not offered to search engines is offered"): "Vibe a wiki" (its page without a topic
         // is indexed) and the update log were in no sitemap.
-        const own = ['/vibe', '/updates'].map((p) => { const url = seo.canonicalUrl(origin, p); return { loc: url, lastmod: newest || undefined, decision: navigation(url) }; });
+        const own = ['/vibe', '/updates', '/glossary'].map((p) => { const url = seo.canonicalUrl(origin, p); return { loc: url, lastmod: newest || undefined, decision: navigation(url) }; });
         return [{ loc: home, lastmod: newest || undefined, decision: navigation(home) }, ...own, ...spaces];
     }
 

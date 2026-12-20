@@ -761,6 +761,30 @@ ${n ? html`<p class="wk-muted">${String(n)} ${n === 1 ? 'page matches' : 'pages 
 </section>`;
 }
 
+const GLOSSARY_KINDS = [
+    ['site', 'Sites'], ['feature', 'Features'], ['page', 'Pages'], ['tool', 'Tools'], ['concept', 'Concepts'],
+];
+
+/** The network glossary (plan-link-graph piece 7): every registry term, grouped by kind. */
+function glossaryPage({ terms = [], version = '' } = {}) {
+    const byKind = new Map();
+    for (const term of terms) {
+        if (!byKind.has(term.kind)) byKind.set(term.kind, []);
+        byKind.get(term.kind).push(term);
+    }
+    for (const list of byKind.values()) list.sort((a, b) => a.label.localeCompare(b.label));
+    const ordered = [...GLOSSARY_KINDS.filter(([k]) => byKind.has(k)).map(([k, label]) => [k, label]),
+        ...[...byKind.keys()].filter((k) => !GLOSSARY_KINDS.some(([g]) => g === k)).sort().map((k) => [k, k])];
+    if (!ordered.length) {
+        return raw(html`<h1>Glossary</h1><p>Nothing is in the network glossary yet. When the term registry has entries, they will be listed here.</p>`);
+    }
+    return raw(html`<h1>Glossary</h1>
+<p class="muted">${terms.length} term${terms.length === 1 ? '' : 's'} OpenVibe links to, from the network registry${version ? html` (version ${version})` : ''}. Each one links to the best page for it: a site, a docs section, a tool or a wiki article.</p>
+<nav aria-label="Glossary sections"><ul>${ordered.map(([k, label]) => html`<li><a href="#glossary-${k}">${label} (${byKind.get(k).length})</a></li>`)}</ul></nav>
+${ordered.map(([k, label]) => html`<section><h2 id="glossary-${k}">${label}</h2><dl>${byKind.get(k).map((term) => html`<dt><a href="${term.url}">${term.label}</a></dt>${term.summary ? html`<dd>${term.summary}${term.site ? html` <span class="muted">(${term.site})</span>` : ''}</dd>` : (term.site ? html`<dd class="muted">${term.site}</dd>` : '')}${term.aliases.length ? html`<dd class="muted">Also called: ${term.aliases.join(', ')}</dd>` : ''}`)}</dl></section>`)}
+`);
+}
+
 function recentPage({ items }) {
     return html`<section><h1>Recent changes</h1>
 <p>Public pages by the time their current revision was published. <a href="/feed.atom">Atom</a> · <a href="/feed.json">JSON Feed</a></p>
@@ -794,5 +818,5 @@ module.exports = {
     vipGateBody, sharedGateBody,
     home, homeJsonLd, spacePage, articlePage, relatedPlace, historyPage, sourcesPage, diffPage, editPage, formValuesFromRevision, newSpacePage,
     spaceSettingsPage, importPage, pageSettingsPage, revertPage, confirmPublishPage, proposalsPage, searchPage, recentPage,
-    signInPage, errorBody, wpath, VIS_LABEL,
+    signInPage, errorBody, glossaryPage, wpath, VIS_LABEL,
 };
