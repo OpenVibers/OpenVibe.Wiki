@@ -9,7 +9,7 @@
  *   3. write      for each page, its own research (the page's subject inside the topic) and wiki.generate_page; the
  *                 pictures come from the shared image task (image.picture), already in OpenVibe.Media with their
  *                 licence and credit, and are placed in the text and attached; the page is imported like any
- *                 AI-assisted page (published with the disclosure, noindex until a person reviews it)
+ *                 AI-assisted page (published with the disclosure, subject to the usual indexability gate)
  *
  * The wiki's pages say the text was written with AI and cite every source they rest on, pictures included (licence and
  * credit). Nothing is invented: a page the sources cannot support is not written (it stays a red link to create).

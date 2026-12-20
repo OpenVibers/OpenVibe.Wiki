@@ -10,6 +10,7 @@
  * failure (an error with a stable code, or `configured: false`), never invented data.
  */
 const { createClient } = require('openvibe-sdk/core');
+const { createCommunityClient } = require('openvibe-sdk/community');
 const { createServiceTokenClient } = require('openvibe-sdk/auth');
 const { createEventsClient, createPgOutbox } = require('openvibe-sdk/events');
 const { createDiscussionClient } = require('openvibe-publishing/discussion');
@@ -73,37 +74,61 @@ function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = nul
     }
 
     // ── Community: comment threads (reference, never copy) ──
+    // Reads and posts go through openvibe-sdk/community (12-17, plan 10r step 2: every site's comment
+    // threads through the one shared client), with Wiki's service token for the community audience;
+    // thread resolution and storage stay with openvibe-publishing/discussion, and hiding a thread uses
+    // a second SDK client whose token carries community.comment.moderate, as the hand-rolled call did.
+    // A visitor's address is forwarded (forwardedFor) where the caller has it.
     const communityBase = config.communityInternalUrl || config.communityUrl;
     const discussionClient = createDiscussionClient({ communityUrl: communityBase, tokenClient: forAudience('openvibe.community'), fetchImpl });
+    const communitySdk = tokenClient && communityBase ? createCommunityClient(createClient({
+        baseUrls: { community: communityBase }, autoDiscover: false, retries: 0, timeoutMs: 5000, fetch: fetchImpl,
+        tokenProvider: tokenClient,
+    })) : null;
+    const communityModSdk = tokenClient && communityBase ? createCommunityClient(createClient({
+        baseUrls: { community: communityBase }, autoDiscover: false, retries: 0, timeoutMs: 5000, fetch: fetchImpl,
+        getToken: () => tokenClient.getToken({ audience: 'openvibe.community', scope: 'community.comment.moderate' }),
+        invalidateToken: () => { try { tokenClient.invalidate({ audience: 'openvibe.community' }); } catch { /* */ } },
+    })) : null;
+    const ADDRESS_RE = /^[0-9A-Fa-f:.]{2,45}$/;   // only an address goes in X-Forwarded-For (the SDK refuses anything else)
+    const acting = (subject, ip) => {
+        const o = {};
+        if (subject && SUBJECT_RE.test(subject)) o.actingSubject = subject;
+        if (ip && ADDRESS_RE.test(String(ip).trim())) o.forwardedFor = String(ip).trim();
+        return o;
+    };
+    const requireSdk = () => {
+        if (!communitySdk) throw new IntegrationError(503, 'wiki.principal_unconfigured', 'OV_OAUTH_CLIENT_SECRET is not set: Wiki has no service token');
+        return communitySdk;
+    };
     const community = {
         configured: !!(tokenClient && communityBase),
         resolveThread: (ref, opts) => discussionClient.resolveThread(ref, opts),
-        async getThread(threadId, { subject } = {}) {
-            const headers = subject && SUBJECT_RE.test(subject) ? { 'X-OV-Subject': subject } : {};
-            const r = await getJson(`${communityBase}/api/v1/comments/threads/${encodeURIComponent(threadId)}?limit=50`, 'openvibe.community', { headers });
-            if (r.status === 404) throw new IntegrationError(404, 'thread.not_found', 'The discussion thread no longer exists');
-            if (r.status !== 200 || !r.body || !r.body.thread) throw new IntegrationError(503, 'discussion.unavailable', `Community answered ${r.status}`);
-            return r.body;
-        },
-        async addComment(threadId, { subject, message }) {
-            if (!SUBJECT_RE.test(String(subject || ''))) throw new IntegrationError(403, 'wiki.person_required', 'Only a signed-in person can comment');
-            let res;
+        async getThread(threadId, { subject, ip } = {}) {
+            const api = requireSdk();
+            let data;
             try {
-                res = await fetchImpl(`${communityBase}/api/v1/comments/threads/${encodeURIComponent(threadId)}/comments`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-OV-Subject': subject, ...(await forAudience('openvibe.community').authHeaders()) },
-                    body: JSON.stringify({ message: String(message || '').slice(0, 5000) }),
-                    signal: AbortSignal.timeout(5000),
-                });
+                data = await api.comments.get(threadId, { limit: 50 }, acting(subject, ip));
+            } catch (err) {
+                const status = Number(err && err.status) || 0;
+                if (status === 404) throw new IntegrationError(404, 'thread.not_found', 'The discussion thread no longer exists');
+                if (!status) throw new IntegrationError(503, 'upstream.unavailable', `${new URL(communityBase).host} did not answer: ${err && err.name === 'TimeoutError' ? 'timeout' : err && err.message}`);
+                throw new IntegrationError(503, 'discussion.unavailable', `Community answered ${status}`);
+            }
+            if (!data || !data.thread) throw new IntegrationError(503, 'discussion.unavailable', 'Community answered 200');
+            return data;
+        },
+        async addComment(threadId, { subject, message, ip }) {
+            if (!SUBJECT_RE.test(String(subject || ''))) throw new IntegrationError(403, 'wiki.person_required', 'Only a signed-in person can comment');
+            const api = requireSdk();
+            try {
+                return await api.comments.create(threadId, { message: String(message || '').slice(0, 5000) }, acting(subject, ip));
             } catch (err) {
                 if (err instanceof IntegrationError) throw err;
-                throw new IntegrationError(503, 'discussion.unavailable', 'Community did not answer');
+                const status = Number(err && err.status) || 0;
+                if (!status) throw new IntegrationError(503, 'discussion.unavailable', 'Community did not answer');
+                throw new IntegrationError(status >= 500 ? 503 : status, (err && err.problem && err.problem.code) || (err && err.code) || 'discussion.unavailable', (err && (err.detail || err.message)) || `Community answered ${status}`);
             }
-            const body = await res.json().catch(() => null);
-            if (res.status !== 201 && res.status !== 200) {
-                throw new IntegrationError(res.status >= 500 ? 503 : res.status, (body && body.code) || 'discussion.unavailable', (body && (body.detail || body.error)) || `Community answered ${res.status}`);
-            }
-            return body;
         },
         /**
          * Hide a page's thread (the page was unpublished, deleted or stopped being public) or show
@@ -113,20 +138,14 @@ function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = nul
         async setThreadVisibility(threadId, visibility) {
             if (!community.configured) throw new IntegrationError(503, 'discussion.unavailable', 'OpenVibe.Community is not configured');
             if (visibility !== 'public' && visibility !== 'hidden') throw new IntegrationError(422, 'discussion.invalid_visibility', 'visibility is public or hidden');
-            let res;
+            if (!communityModSdk) throw new IntegrationError(503, 'discussion.unavailable', 'Community did not answer: no moderate token');
             try {
-                res = await fetchImpl(`${communityBase}/api/v1/comments/threads/${encodeURIComponent(threadId)}/visibility`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(await tokenClient.authHeaders({ audience: 'openvibe.community', scope: 'community.comment.moderate' })) },
-                    body: JSON.stringify({ visibility }),
-                    signal: AbortSignal.timeout(5000),
-                });
+                await communityModSdk.comments.visibility(threadId, visibility);
             } catch (err) {
-                throw new IntegrationError(503, 'discussion.unavailable', `Community did not answer: ${err && err.message}`);
+                const status = Number(err && err.status) || 0;
+                if (!status) throw new IntegrationError(503, 'discussion.unavailable', `Community did not answer: ${err && err.message}`);
+                throw new IntegrationError(status >= 500 ? 503 : status, (err && err.problem && err.problem.code) || (err && err.code) || 'discussion.unavailable', (err && (err.detail || err.message)) || `Community answered ${status}`);
             }
-            const body = await res.json().catch(() => null);
-            if (res.status === 401) forAudience('openvibe.community').invalidate();
-            if (!res.ok) throw new IntegrationError(res.status >= 500 ? 503 : res.status, (body && body.code) || 'discussion.unavailable', (body && (body.detail || body.error)) || `Community answered ${res.status}`);
             return true;
         },
     };

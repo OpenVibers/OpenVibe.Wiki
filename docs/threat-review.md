@@ -172,10 +172,11 @@ Network), per-account quotas, Turnstile on `/new-space`, a staff takedown that s
   conflict with 412 (`server/wiki/service.js:683`, `test/revisions.test.js`).
 - Who may vandalise is small by design: editors appointed by the space owner, staff in official
   spaces. Watchers get `wiki.watch.triggered` (`server/wiki/service.js:281-293`).
-- Review and indexing: AI-authored revisions are held as proposals until a person approves them;
-  AI-assisted imports (the seed, `ai_assisted` bundles) are published with a disclosure but stay
-  noindex until a person reviews them (`server/wiki/service.js:47-66`, `test/review.test.js`).
-  Owners can set noindex per page. Every AI or imported revision is labelled at the item.
+- Review and indexing: AI proposals still wait for an approving decision. Explicitly published
+  AI-assisted pages can index without a separate review only if the ordinary gates allow it.
+  A rejected revision, unreviewed synthetic output, and missing source evidence still stay out
+  of the index. Owners can set noindex per page. Every AI or imported revision is labelled
+  (`server/wiki/service.js`, `test/review.test.js`, `test/import.test.js`).
 - Rate limits: see §6.
 
 Gaps (remain): no per-person edit throttle (limits are per address); no "patrolled" state for

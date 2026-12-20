@@ -47,7 +47,7 @@ const { createFrameGroups } = require('./frame-groups');
 // What the home says in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
 
-function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }) }) {
+function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }), pageViews = null }) {
     const router = express.Router();
     const form = express.urlencoded({ extended: false, limit: '600kb' });
     router.use(actorMiddleware(viewers, { services: false }));
@@ -386,12 +386,12 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
     }));
 
     // ── Articles ─────────────────────────────────────────────
-    async function discussionFor(space, page, actor) {
+    async function discussionFor(space, page, actor, ip) {
         if (page.state !== 'published' || svc.access.effectiveVisibility(space, page) !== 'public') return { state: 'not_public' };
         if (!platform.community.configured) return { state: 'unavailable', reason: 'OpenVibe.Community is not configured on this server' };
         try {
             const threadId = await svc.discussionThread(space, page, platform.community);
-            const data = await platform.community.getThread(threadId, { subject: actor.subject });
+            const data = await platform.community.getThread(threadId, { subject: actor.subject, ip });
             return { state: 'ok', threadId, thread: data.thread, comments: data.comments || [] };
         } catch (err) {
             return { state: 'unavailable', reason: err.code === 'thread.not_found' ? 'the thread was removed' : null };
@@ -422,6 +422,18 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         };
     }
 
+    router.get(/^\/og\/([^/]+)\/([^/.]+)\.svg$/, wrap(async (req, res) => {
+        const space = await svc.findSpace(req.params[0]);
+        const page = space && !space.deleted_at ? await svc.findPage(space.id, req.params[1]) : null;
+        if (!page || page.state !== 'published' || !svc.access.canReadPage(space, page, {})) return notFound(req, res);
+        let share = null;
+        if (sharing) { try { share = await sharing.shareOf(page.id); } catch { return notFound(req, res); } }
+        if (share && share.audience !== 'public') return notFound(req, res);
+        const title = page.title || String(req.params[1] || '').replace(/-/g, ' ');
+        const xml = (v) => String(v).replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
+        res.type('image/svg+xml').set('Cache-Control', 'private, no-store').send(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#0b1220"/><text x="72" y="120" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="38" font-weight="700">OpenVibe.Wiki</text><text x="72" y="300" fill="#fff" font-family="system-ui,sans-serif" font-size="64" font-weight="800">${xml(title)}</text><text x="72" y="560" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="30">openvibe.wiki</text></svg>`);
+    }));
+
     router.get('/w/:space/:slug', wrap(async (req, res) => {
         const json = /\.json$/.test(req.params.slug);
         if (json) req.params.slug = req.params.slug.slice(0, -5);
@@ -447,9 +459,12 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
             infoboxTargets.set(x.value, content.parseTarget(x.value, space.slug) || { space: space.slug, slug: '-', title: x.value });
         }
         await Promise.all([...infoboxTargets].map(async ([value, target]) => infoboxLinks.set(value, await svc.resolveLink(target, req.actor))));
-        const [bodyHtml, discussion] = await Promise.all([
+        const [bodyHtml, discussion, pv] = await Promise.all([
             svc.renderRevision(space, v.revision, req.actor),
-            v.isPublishedRevision ? await discussionFor(space, page, req.actor) : { state: 'not_public' },
+            v.isPublishedRevision ? await discussionFor(space, page, req.actor, req.ip) : { state: 'not_public' },
+            open && v.isPublishedRevision && pageViews
+                ? pageViews.decorate(page, space, req.actor && req.actor.subject).catch(() => null)
+                : null,
         ]);
         const url = svc.pageUrl(space, page);
         const crumbsLd = [{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }, { name: v.revision.fields.title, url }];
@@ -465,8 +480,10 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
             seo.structuredData.breadcrumbs(crumbsLd),
         ].filter(Boolean) : null;
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
-        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null }), {
-            decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true,
+        if (open && v.isPublishedRevision && pageViews && typeof pageViews.noteBotView === 'function') pageViews.noteBotView(req, page);
+        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv }), {
+            decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewScripts: !!pv,
+            ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
             searchItems: await searchItemsFor(space, page, req.actor),
         });
     }));
@@ -673,9 +690,9 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         if (!req.actor.subject) return needSignIn(req, res, 'Sign in to comment.');
         const message = String((req.body || {}).message || '').trim();
         if (!message) return res.redirect(303, `${views.wpath(space, page)}#discussion`);
-        const d = await discussionFor(space, page, req.actor);
+        const d = await discussionFor(space, page, req.actor, req.ip);
         if (d.state !== 'ok') return errorPage(req, res, 503, 'Discussion unavailable', 'The discussion is held by OpenVibe.Community, which could not take the comment right now. Nothing was posted.');
-        await platform.community.addComment(d.threadId, { subject: req.actor.subject, message });
+        await platform.community.addComment(d.threadId, { subject: req.actor.subject, message, ip: req.ip });
         res.redirect(303, `${views.wpath(space, page)}#discussion`);
     }));
 

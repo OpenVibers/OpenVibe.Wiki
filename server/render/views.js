@@ -15,6 +15,7 @@ const reviewKind = require('../wiki/review-kind');
 const { html, raw } = ssr;
 const t = (v) => raw(ssr.timeTag(v));
 const e = encodeURIComponent;
+const attrJson = (v) => String(JSON.stringify(v)).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;');
 /** A chip's id: the name, safe to put in an id. */
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const VIS_LABEL = { public: 'Public', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members)', private: 'Private (people with a role in this wiki)' };
@@ -185,7 +186,7 @@ ${stats && stats.pages ? html`<dl class="wk-h-stats">${tiles.slice(0, 4).map(([k
     const communityPane = user.length ? { id: 'community', label: 'Community wikis', html: String(html`<section class="sc-sec" aria-labelledby="wk-community"><h2 id="wk-community">Community wikis</h2><ul class="wk-spaces">${user.map(card)}</ul></section>`) } : null;
     return html`${raw(showcase.hero({
         eyebrow: 'OpenVibe.Wiki',
-        title: 'Any topic.', accent: 'A whole wiki.',
+        title: 'Make a wiki about any topic,', accent: 'by hand or with AI that researches and cites its sources.',
         lede: 'Name a show, a game, a city, a band or an idea: OpenVibe researches it across the web and writes you a wiki with pages, pictures and sources. Or write one by hand. Every page keeps its full history and cites what it rests on.',
         actions: [{ label: 'Vibe a wiki', href: '/vibe', primary: true }, { ...start, primary: false }],
         aside: { html: String(aside) },
@@ -193,7 +194,7 @@ ${stats && stats.pages ? html`<dl class="wk-h-stats">${tiles.slice(0, 4).map(([k
 ${generated && generated.length ? raw(foldBlock({
     id: 'vibed',
     head: '<h2 id="wk-gen-h">Wikis people vibed</h2>',
-    html: String(html`<section class="sc-sec" aria-labelledby="wk-gen-h"><h2>Wikis people vibed</h2><p class="sc-lede">Each one researched and written by AI from the sources it lists, with its pictures credited. Open one, or make your own.</p>
+    html: String(html`<section class="sc-sec" aria-labelledby="wk-gen-h"><p class="sc-lede">Each one researched and written by AI from the sources it lists, with its pictures credited. Open one, or make your own.</p>
 ${raw(vibeCards(generated))}<p class="wk-more"><a href="/vibe">Vibe a wiki</a></p></section>`),
 })) : ''}
 <div id="spaces"></div>
@@ -219,7 +220,7 @@ ${raw(steps)}</details></div>
 ${raw(foldBlock({
     id: 'faq',
     head: '<h2 id="wk-faq-h">Questions</h2>',
-    html: String(html`<section class="sc-sec wk-h-faq" aria-labelledby="wk-faq-h"><h2>Questions</h2>${FAQ.map((f) => html`<details><summary>${f.q}</summary><p>${f.a}</p></details>`)}</section>`),
+    html: String(html`<section class="sc-sec wk-h-faq" aria-labelledby="wk-faq-h">${FAQ.map((f) => html`<details><summary>${f.q}</summary><p>${f.a}</p></details>`)}</section>`),
 }))}
 ${raw(foldBlock({
     id: 'network',
@@ -461,10 +462,25 @@ function pageCrumbTitle(space, page, title = page.title) {
     return space && space.name && title === space.name ? `${title} article` : title;
 }
 
-function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null }) {
+function reviewBadge(v) {
+    const kinds = v.reviews || { person: v.review || null, ai_editor: null };
+    const ai = !!(v.authorship && v.authorship.mode && v.authorship.mode !== 'human');
+    const badges = [];
+    if (reviewKind.isPersonReview(kinds.person)) {
+        const r = kinds.person;
+        badges.push(html`<span class="wk-review wk-review--ok">Reviewed by a person${r.reviewedAt ? html` ${t(r.reviewedAt)}` : ''}</span>`);
+    }
+    if (reviewKind.isAiEditorReview(kinds.ai_editor)) badges.push(html`<span class="wk-review wk-review--ai">Checked by OpenVibe's AI editor ${t(kinds.ai_editor.reviewedAt)}</span>`);
+    if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Not yet reviewed by a person</span>`);
+    return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span></p>` : '';
+}
+
+function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null, pageViews = null }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
+    const viewAttr = pageViews ? raw(` data-wk-open-ref='${attrJson(pageViews.ref)}'`) : '';
+    const viewMeta = pageViews ? html`<span class="wk-views" data-wk-view-count data-wk-ref='${raw(attrJson(pageViews.ref))}'${pageViews.views != null ? raw(` data-wk-views="${String(pageViews.views)}"`) : ''}${pageViews.real ? raw(` data-wk-real-counts='${attrJson(pageViews.real)}'`) : ''}>${pageViews.views != null ? `${Number(pageViews.views).toLocaleString('en-US')} view${Number(pageViews.views) === 1 ? '' : 's'}` : ''}</span> · ` : null;
     const trail = [{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }];
     if (v.parent) trail.push({ name: pageCrumbTitle(space, v.parent), url: wpath(space, v.parent) });
     trail.push({ name: pageCrumbTitle(space, page, rev.fields.title || page.title) });
@@ -473,7 +489,6 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
     if (page.state !== 'published') banners.push(notice('warn', `This page is ${page.state === 'scheduled' ? 'scheduled, not published yet' : page.state}. Only editors of the wiki can see it.`));
     else if (!v.isPublishedRevision) banners.push(notice('warn', `You are looking at revision ${rev.number}, not the published revision ${page.published_revision}.`));
     else if (v.canEdit && v.headNumber > rev.number) banners.push(html`<p class="wk-notice wk-info" role="status">Revision ${String(v.headNumber)} is newer than the published one and only editors can see it. <a href="${base}?rev=${String(v.headNumber)}">View it</a> · <a href="${base}/diff/${String(rev.number)}/${String(v.headNumber)}">compare</a></p>`);
-    if (v.disclosure) banners.push(html`<p class="wk-notice wk-ai" role="note"><strong>${v.disclosure.short}.</strong> ${v.disclosure.long}</p>`);
     if (v.proposal && v.proposal.status === 'pending') banners.push(notice('info', 'This revision is an AI proposal waiting for a person to approve or reject it.'));
     if (v.canEdit && v.decision && !v.decision.indexable && page.state === 'published') banners.push(html`<p class="wk-notice wk-info">Search engines are told not to index this page: ${v.decision.reasons.map((r) => r.code + (r.detail ? ` (${r.detail})` : '')).join(', ')}.</p>`);
     const actions = [html`<a href="${base}/history">History</a>`];
@@ -487,8 +502,8 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
         if (site) actions[0] = html`${actions[0]} <button data-ov-save data-site="${site}" data-kind="page" data-id="${String(page.id)}" data-title="${title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`;
     }
     return html`${crumbs(trail)}
-<article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}">
-<header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a) => html`<span class="wk-act">${a}</span>`)}</nav>${pageFacts(v, base)}</header>
+<article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}"${viewAttr}>
+<header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a) => html`<span class="wk-act">${a}</span>`)}</nav></header>
 ${banners}
 ${raw(infoboxHtml(v.infobox, resolve, outRel(space), { media: (id) => { const a = v.attachments.find((x) => x.mediaId === id); return a && mediaUrl ? figureHtml(a, { urlFor: mediaUrl, unavailableText: UNAVAILABLE[a.brokenReason] || UNAVAILABLE.not_found }) : null; } }))}
 <div class="wk-content">${raw(contentHtml)}</div>
@@ -496,7 +511,9 @@ ${raw(mediaHtml(v.attachments, mediaUrl, new Set([...mediaRefs(v.revision.conten
 ${raw(citationsHtml(v.citations, `${base}/sources${v.isPublishedRevision ? '' : `?rev=${rev.number}`}`, outRel(space)))}
 ${v.children.length ? html`<section><h2>Subpages</h2><ul>${v.children.map((c) => html`<li><a href="${wpath(space, c)}">${c.title}</a></li>`)}</ul></section>` : ''}
 ${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.map((b) => html`<li><a href="${wpath(b.space, b.page)}">${b.page.title}</a>${b.space.id !== space.id ? html` <span class="wk-muted">(${b.space.name})</span>` : ''}</li>`)}</ul></section>` : ''}
-<footer class="wk-meta"><p>Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
+<footer class="wk-meta"><p>${viewMeta || ''}Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
+${v.disclosure ? html`<p class="wk-ai wk-ai-footer" role="note"><strong>${v.disclosure.short}.</strong> ${v.disclosure.long}</p>` : ''}
+${reviewBadge(v)}
 ${actor && actor.subject ? html`<form method="post" action="${base}/watch" class="wk-inline"><input type="hidden" name="on" value="${v.watching ? '0' : '1'}"><button type="submit">${v.watching ? 'Stop watching' : 'Watch this page'}</button></form>` : ''}</footer>
 </article>
 ${raw(discussionHtml(discussion, { space, page, actor }))}${relatedPlace(space, page)}`;

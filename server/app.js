@@ -17,6 +17,7 @@ const { createReadiness } = require('openvibe-shared/ready');
 const { createSessionRoutes } = require('./auth/session');
 const { createApi } = require('./http/api');
 const { createPages } = require('./http/pages');
+const { createPageViews } = require('./page-views');
 const { createNames } = require('./identity/names');
 const { createMachine } = require('./http/machine');
 const { createActorLimits } = require('./http/actor-limits');
@@ -166,9 +167,12 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
     app.post(['/new-space', '/s/*', '/w/*', '/proposals/*'], limiter(10 * 60000, 120));
     // Search scans the text of every published page (LIKE): a person's pace, not a crawler's.
     app.get('/search', limiter(60000, 60));
+    // Page views (views plan step 5): public counts from Media, real numbers for the wiki owner, and the shared browser
+    // client posts opens on published public articles.
+    const pageViews = createPageViews({ config, fetchImpl, tokens: platform && platform.tokenClient });
     // Editors' public names on a page's history (plan 10.2): resolved through the Network, kept six hours.
     const names = createNames({ config, log });
-    const pages = createPages({ svc, viewers, platform, config, log, limits, vibes, sharing, names });
+    const pages = createPages({ svc, viewers, platform, config, log, limits, vibes, sharing, pageViews, names });
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json, and the Markdown twins of the
     // public pages (the home, a wiki's page tree and its articles). Only the manifest and a twin request
     // reach it — the layer renders every page signed out, and a wiki page is not one page (a signed-in
@@ -181,8 +185,8 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
             render: require('./agent-pages').createAgentPages({ router: pages.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
         });
         app.use((req, res, next) => {
-            // The manifest exactly: the rest of /.well-known/ (security.txt) belongs to the app.
-            if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
+            // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
+            if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             const p = String(req.path || '');
             if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);

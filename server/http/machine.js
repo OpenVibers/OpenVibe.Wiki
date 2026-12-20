@@ -6,16 +6,18 @@
  *
  *   /robots.txt          crawl rules + sitemap location + explicit automated-consumer policy
  *   /sitemap.xml         sitemap index → /sitemaps/spaces.xml (the home and every public wiki), /sitemaps/pages-<n>.xml
- *   /feed.atom           recent changes (Atom), /feed.json (JSON Feed 1.1)
+ *   /feed.xml /feed.atom recent changes (RSS and Atom via openvibe-shared/seo.feedXml), /feed.json (JSON Feed 1.1)
  *   /llms.txt            orientation for language models
  *   /llms-full.txt       the same orientation plus an excerpt of every indexable page, bounded
  */
+const crypto = require('crypto');
 const express = require('express');
 const seo = require('openvibe-publishing/seo');
 const ssr = require('openvibe-publishing/ssr');
 const sharedSeo = require('openvibe-shared/seo');
 const cache = require('openvibe-shared/cache-policy');
 const { AI_SUMMARY } = require('../render/layout');
+const agentDescriptor = require('../agent-descriptor');
 
 const PER_SITEMAP = 45000;
 // /llms-full.txt is Wiki, so it can be large: the cap must hold, and a page contributes an excerpt
@@ -29,6 +31,24 @@ function createMachine({ svc, config }) {
     const router = express.Router();
     const origin = config.baseUrl;
     const setCache = (res, s = 300) => res.set('Cache-Control', cache.htmlHeaders({ maxAge: s }));
+    const commandLine = () => `## Command line
+
+Public wiki JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${origin}/api/v1/spaces" | jq '.spaces | length'
+curl -fsS "${origin}/api/v1/spaces" | jq '.spaces[0] | {name, slug}'
+curl -fsS "${origin}/api/v1/search?q=Open" | jq '.results[0] | {title, slug}'
+curl -fsS -H "Accept: text/markdown" "${origin}/" | head -20
+\`\`\`
+`;
+    const sendFeed = (req, res, type, xml) => {
+        const etag = `"${crypto.createHash('sha256').update(xml).digest('hex').slice(0, 32)}"`;
+        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(xml);
+    };
 
     router.get('/robots.txt', (_req, res) => {
         setCache(res, 3600).type('text/plain').send(seo.robotsTxt({
@@ -48,6 +68,21 @@ function createMachine({ svc, config }) {
             'Preferred-Languages: en',
             `Canonical: ${origin}/.well-known/security.txt`,
             'Policy: https://openvibe.network/security',
+            '',
+        ].join('\n'));
+    });
+
+    // Keep the JSON card and its alias in the Shared agent router. This additive
+    // Markdown entry names the same endpoint as the public agent descriptor.
+    router.get('/.well-known/mcp.md', (_req, res) => {
+        const { name, mcp } = agentDescriptor;
+        setCache(res, 3600).type('text/markdown').send([
+            `# ${name} and MCP`,
+            '',
+            `Public wiki pages, revision history and cited sources are readable at ${origin}.`,
+            `The OpenVibe MCP server is <${mcp.url}> (${mcp.transport}).`,
+            `See the [MCP JSON discovery card](${origin}/.well-known/mcp.json).`,
+            'Every public page also has a Markdown twin at the same address plus ".md".',
             '',
         ].join('\n'));
     });
@@ -127,11 +162,18 @@ function createMachine({ svc, config }) {
         return new Date(times.length ? Math.max(...times) : 0).toISOString();
     }
 
-    router.get('/feed.atom', wrap(async (_req, res) => {
-        const items = await feedItems();
-        const updated = items.some((i) => i.decision.listable) ? null : await emptyFeedUpdated();
-        setCache(res).type('application/atom+xml').send(seo.atomFeed({ title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, feedUrl: `${origin}/feed.atom`, id: `${origin}/feed.atom`, ...(updated ? { updated } : {}) }, items));
+    const publicFeedItems = (items) => items.filter((i) => i.decision.listable).slice(0, 50).map((i) => ({
+        title: i.title, link: i.url, guid: i.id, description: i.summary, author: 'OpenVibe.Wiki', published: i.published, updated: i.updated,
     }));
+    const feedMeta = { title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, description: 'Public wiki pages by the time their current revision was published.', language: 'en' };
+    async function sendMainFeed(req, res, format) {
+        const items = publicFeedItems(await feedItems());
+        const updated = items.length ? undefined : await emptyFeedUpdated();
+        const xml = sharedSeo.feedXml({ ...feedMeta, ...(updated ? { updated } : {}), selfUrl: `${origin}/feed.${format === 'rss' ? 'xml' : 'atom'}`, items }, { format });
+        return sendFeed(req, res, format === 'rss' ? 'application/rss+xml' : 'application/atom+xml', xml);
+    }
+    router.get('/feed.atom', wrap(async (req, res) => sendMainFeed(req, res, 'atom')));
+    router.get('/feed.xml', wrap(async (req, res) => sendMainFeed(req, res, 'rss')));
     router.get('/feed.json', wrap(async (_req, res) => {
         setCache(res).type('application/feed+json').send(JSON.stringify(seo.jsonFeed({ title: 'OpenVibe.Wiki: recent changes', link: `${origin}/recent`, feedUrl: `${origin}/feed.json`, description: 'Public wiki pages by the time their current revision was published.' }, await feedItems())));
     }));
@@ -155,7 +197,7 @@ function createMachine({ svc, config }) {
 
     router.get('/llms.txt', wrap(async (_req, res) => {
         const spaces = (await svc.listSpaces({ kind: 'anonymous' })).filter((s) => s.visibility === 'public');
-        setCache(res, 3600).type('text/plain').send(sharedSeo.llmsTxt({
+        const llms = sharedSeo.llmsTxt({
             name: 'OpenVibe.Wiki',
             summary: AI_SUMMARY,
             // AGT-5: own pages link their Markdown twins (openvibe-shared 4.108.0); ## Optional is what an agent may skip.
@@ -164,15 +206,23 @@ function createMachine({ svc, config }) {
             details: 'Every public page has a JSON representation at the same address plus ".json" (same content, same visibility rules). Revision history and diffs are public for public pages. AI-generated revisions are labelled and are published only after a person approves them.',
             sections: [
                 { title: 'Spaces', links: spaces.map((s) => ({ title: s.name, url: `${origin}${svc.spacePath(s)}`, note: s.description || '' })) },
-                { title: 'API', links: [{ title: 'OpenAPI 3.1 document', url: `${origin}/openapi.json`, note: 'every /api/v1 route, with its fields' }] },
+                { title: 'API', links: [
+                    { title: 'OpenAPI 3.1 document', url: `${origin}/openapi.json`, note: 'every /api/v1 route, with its fields' },
+                    { title: 'Agent descriptor', url: `${origin}/.well-known/agent.json`, note: 'API, OpenAPI, MCP and policy' },
+                    { title: 'MCP servers', url: `${origin}/.well-known/mcp.json`, note: 'the OpenVibe network MCP server' },
+                ] },
             ],
             optional: [
                 { title: 'Sitemap', url: `${origin}/sitemap.xml` },
+                { title: 'Feeds', url: `${origin}/feed.xml`, note: `RSS and Atom (${origin}/feed.atom) for recent changes` },
                 { title: 'Recent changes (Atom)', url: `${origin}/feed.atom` },
                 { title: 'Recent changes (JSON Feed)', url: `${origin}/feed.json` },
                 { title: 'Full text for language models', url: `${origin}/llms-full.txt` },
+                { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        setCache(res, 3600).type('text/plain').send(body);
     }));
 
     /**
@@ -203,7 +253,12 @@ function createMachine({ svc, config }) {
         }));
         setCache(res, 3600).type('text/plain').send(sharedSeo.llmsFull({
             site: 'OpenVibe.Wiki', summary: AI_SUMMARY, base: origin,
-            sections: [{ title: 'Wikis', pages: spaces }, { title: 'Pages', pages }], maxBytes: LLMS_MAX_BYTES,
+            sections: [
+                // Recipes first so the 512 KiB truncation drops pages, never the command line.
+                { title: 'Command line', pages: [{ title: 'curl and jq recipes', url: `${origin}/llms.txt`, text: commandLine().replace(/^## Command line\n\n/, '') }] },
+                { title: 'Wikis', pages: spaces },
+                { title: 'Pages', pages },
+            ], maxBytes: LLMS_MAX_BYTES,
         }));
     }));
 

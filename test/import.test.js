@@ -112,7 +112,11 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         assert.strictEqual((await H.req(h, 'GET', '/w/bakery/rye')).status, 404);
         r = await H.req(h, 'GET', '/w/bakery/rye', { cookie: H.cookieFor(tokEditor) });
         assert.strictEqual(r.status, 200);
-        assert.ok(r.text.includes('Imported from the old bakery wiki'));
+        assert.ok(r.text.includes('Rye'));
+        const headHtml = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
+        const footHtml = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(r.text) || [''])[0];
+        assert.ok(!headHtml.includes('wk-ai'), 'no provenance banner in the page head');
+        assert.ok(footHtml.includes('wk-ai-footer') && footHtml.includes('Imported from the old bakery wiki'), 'the provenance disclosure stays in the revision footer');
         assert.ok(!/<script>alert|href="javascript/.test(r.text), 'escaped, no javascript: link');
         assert.ok(!r.text.includes('<a class="ov-wikilink" href="/w/bakery/bread">'), 'links go through the usual resolver: a draft target is not a blue link');
 
@@ -134,12 +138,28 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         assert.ok((await H.outbox(h)).some((e) => e.event_type === 'wiki.page.published' && e.subject.id === spelt.id));
         assert.ok((await H.outbox(h)).some((e) => e.event_type === 'wiki.index_document.upserted' && e.subject.id === spelt.id));
 
-        // AI-assisted bundles stay noindex until a person reviews each page.
-        r = await imp(tokOwner, { ai_assisted: true, publish: true, source: 'a model', pages: [{ title: 'Barley', body: `Barley bread. ${H.LONG}`, citations: [{ url: 'https://barley.example/', retrievedAt: '2026-09-04' }] }] });
-        assert.strictEqual(r.status, 201);
+        // A cited AI-assisted import follows the normal gate; one without sources still cannot index.
+        r = await imp(tokOwner, { ai_assisted: true, publish: true, source: 'a model', pages: [
+            { title: 'Barley', body: `Barley bread. ${H.LONG}`, citations: [{ url: 'https://barley.example/', retrievedAt: '2026-09-04' }] },
+            { title: 'Unsourced grain', body: `No citations here. ${H.LONG}` },
+        ] });
+        assert.strictEqual(r.status, 201, r.text);
         r = await H.req(h, 'GET', '/w/bakery/barley');
-        assert.ok(r.text.includes('<meta name="robots" content="noindex, nofollow">'));
+        assert.strictEqual(r.status, 200);
+        assert.match(r.text, /<meta name="robots" content="index, follow">/);
         assert.ok(r.text.includes('Not yet reviewed by a person'));
+        const barley = await H.req(h, 'GET', '/w/bakery/barley.json');
+        const unsourced = await H.req(h, 'GET', '/w/bakery/unsourced-grain.json');
+        assert.deepStrictEqual(barley.json.indexability, { indexable: true, reasons: [] });
+        assert.strictEqual(unsourced.json.indexability.indexable, false);
+        assert.ok(unsourced.json.indexability.reasons.includes('unsourced'));
+        assert.match((await H.req(h, 'GET', '/w/bakery/unsourced-grain')).text, /<meta name="robots" content="noindex, follow">/);
+        const sitemap = (await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text;
+        assert.ok(sitemap.includes('/w/bakery/barley'));
+        assert.ok(!sitemap.includes('/w/bakery/unsourced-grain'));
+        const search = (await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted');
+        assert.ok(search.some((e) => e.subject.id === barley.json.id && e.payload.indexability.decision === 'index'));
+        assert.ok(search.every((e) => e.subject.id !== unsourced.json.id || e.payload.indexability.decision !== 'index'));
 
         // The form (no JavaScript): owners only, same validation, same all-or-nothing.
         const cookie = H.cookieFor(tokOwner);

@@ -16,7 +16,7 @@
  *     "on_existing": "fail",       // "fail" (default: nothing is imported) | "skip" (leave those pages alone)
  *     "source": "my old wiki",     // where the text comes from (shown as "Imported from …")
  *     "original_author": "…",      // optional
- *     "ai_assisted": false         // true: noindex until a person reviews each page, like AI output
+ *     "ai_assisted": false         // true: disclose AI assistance; the usual indexability gate still applies
  *   }
  *
  * Slugs come from titles exactly as for pages created by hand; `parent` is the title of another page

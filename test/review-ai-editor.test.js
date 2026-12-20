@@ -39,7 +39,7 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.strictEqual(r.json.code, 'capability.denied');
         assert.strictEqual((await h.stores.reviews.history(page.id)).length, 0, 'nothing was recorded');
 
-        // The AI editor approves: the page publishes (it already was) and becomes indexable, labelled as checked.
+        // The AI editor can optionally approve an already-indexable page; it is then labelled as checked.
         r = await H.req(h, 'POST', url, { token: aiEditor, body: { decision: 'approved', note: 'Checked against the sources' } });
         assert.strictEqual(r.status, 201, r.text);
         assert.deepStrictEqual([r.json.review.reviewerKind, r.json.review.reviewer, r.json.review.decision], ['ai_editor', 'svc:orchestrator', 'approved']);
@@ -49,7 +49,7 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.deepStrictEqual([revs[0].reviewerKind, revs[0].reviewer, revs[0].note], ['ai_editor', 'svc:orchestrator', 'Checked against the sources']);
 
         let html = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
-        assert.ok(html.text.includes('<meta name="robots" content="index, follow">'), 'the AI editor\'s approval indexes the page');
+        assert.ok(html.text.includes('<meta name="robots" content="index, follow">'), 'an optional approval leaves the page indexable');
         assert.ok(html.text.includes(AI_LABEL), 'the page says who checked it');
         assert.ok(html.text.includes('wk-review--ai'), 'in its own badge');
         assert.ok(!html.text.includes('Reviewed by a person'), 'never as a person\'s review');
@@ -68,9 +68,11 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.strictEqual(r.status, 201, r.text);
         assert.strictEqual(r.json.review.reviewerKind, 'person');
         html = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
-        assert.ok(html.text.includes('Reviewed by a person'), 'the person\'s label is unchanged');
-        assert.ok(html.text.includes(AI_LABEL), 'and both are shown');
-        assert.ok(html.text.indexOf('Reviewed by a person') < html.text.indexOf(AI_LABEL) || html.text.includes('wk-review--ai'), 'both badges are in the markup');
+        const headHtml = (/<header>[\s\S]*?<\/header>/.exec(html.text) || [''])[0];
+        const footHtml = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(html.text) || [''])[0];
+        assert.ok(!headHtml.includes('wk-review'), 'the page head no longer shows review badges');
+        assert.ok(footHtml.includes('Reviewed by a person') && footHtml.includes('wk-review-footer'), 'the footer credits the person review');
+        assert.ok(footHtml.includes(AI_LABEL), 'and the AI editor review');
 
         // A rejection by the AI editor keeps a page hidden and stays in the staff queue, which names the kind.
         const other = await h.svc.findPage(space.id, 'openvibe-network');
@@ -100,21 +102,29 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.strictEqual((await H.req(h, 'GET', '/w/openvibe/legacy-import')).text.includes(AI_LABEL), false);
         await h.svc.reviewRevision(space.id, 'legacy-import', 1, { decision: 'approved' }, { kind: 'user', subject: editor });
         const legacyHtml = await H.req(h, 'GET', '/w/openvibe/legacy-import');
-        assert.ok(legacyHtml.text.includes('Reviewed by a person'));
-        assert.ok(!legacyHtml.text.includes(AI_LABEL));
-        // A plain AI-generated page (not an import) is gated the same way: the AI editor's approval
-        // is what lets it publish, and the page names the AI editor.
+        const legacyHead = (/<header>[\s\S]*?<\/header>/.exec(legacyHtml.text) || [''])[0];
+        const legacyFoot = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(legacyHtml.text) || [''])[0];
+        assert.ok(!legacyHead.includes('wk-review'), 'no review badge in the page head');
+        assert.ok(legacyFoot.includes('Reviewed by a person') && legacyFoot.includes('wk-review-footer'), 'the footer credits the person review');
+        assert.ok(!legacyFoot.includes(AI_LABEL), 'no AI editor credit');
+        // A plain AI-generated draft may be published by an authorized writer before a separate review.
+        // Adding a review later still updates its truthful public attribution.
         const gen = await h.svc.createPage(space.id, {
             title: 'Generated page', body: `${data.pages[2].body} ${'more words '.repeat(30)}`,
             authorship: { mode: 'ai', workflow: { id: 'wiki.generate_page', runId: 'run_ai_1' } },
         }, SYSTEM);
         const aiActor = { kind: 'service', service: 'svc:orchestrator', subject: null, claims: { cap: ['wiki.review.ai_editor'] } };
-        await assert.rejects(async () => await h.svc.publish(gen.page.id, {}, SYSTEM), (e) => e.code === 'ai_generated_unreviewed');
-        await h.svc.reviewRevision(space.id, 'generated-page', 1, { decision: 'approved' }, aiActor);
         await h.svc.publish(gen.page.id, {}, SYSTEM);
+        const unreviewed = await H.req(h, 'GET', '/w/openvibe/generated-page');
+        assert.strictEqual(unreviewed.status, 200, unreviewed.text);
+        assert.ok(unreviewed.text.includes('not yet reviewed by a person'));
+        await h.svc.reviewRevision(space.id, 'generated-page', 1, { decision: 'approved' }, aiActor);
         const genHtml = await H.req(h, 'GET', '/w/openvibe/generated-page');
-        assert.ok(genHtml.text.includes(AI_LABEL), 'an AI-generated page carries the AI editor label');
-        assert.ok(!genHtml.text.includes('Reviewed by a person'));
+        const genHead = (/<header>[\s\S]*?<\/header>/.exec(genHtml.text) || [''])[0];
+        const genFoot = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(genHtml.text) || [''])[0];
+        assert.ok(!genHead.includes('wk-review'), 'the page head carries no review badge');
+        assert.ok(genFoot.includes(AI_LABEL) && genFoot.includes('wk-review-footer'), 'the footer credits the AI editor review');
+        assert.ok(!genFoot.includes('Reviewed by a person'), 'and never a person review');
 
         console.log('ai editor ok');
     } finally {
