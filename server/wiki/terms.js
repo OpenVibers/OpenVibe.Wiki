@@ -45,7 +45,48 @@ function createTermsClient({ networkUrl, fetchImpl = null, ttlMs = 10 * 60 * 100
             throw err;
         }
     }
-    return { list };
+    const detailCache = new Map(); // id -> { at, value }
+    async function detail(id) {
+        const hit = detailCache.get(id);
+        if (hit && now() - hit.at < ttlMs) return hit.value;
+        const fetchFn = fetchImpl || globalThis.fetch;
+        const res = await fetchFn(`${networkUrl}/api/v1/terms/${encodeURIComponent(id)}`, {
+            headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res || !res.ok) throw new Error(`terms registry answered ${res && res.status}`);
+        const data = await res.json();
+        const term = cleanTerm(data && data.term);
+        const backlinks = (data && Array.isArray(data.backlinks) ? data.backlinks : []).map(cleanBacklink).filter(Boolean);
+        const value = { term, backlinks };
+        detailCache.set(id, { at: now(), value });
+        return value;
+    }
+    // The "Mentioned across OpenVibe" strip data for one canonical page URL: the registry term
+    // whose target this page is, plus who links to that term. Best-effort by contract — any
+    // registry failure answers null so an article never breaks over the strip.
+    async function backlinksForUrl(url) {
+        try {
+            const { terms } = await list();
+            const norm = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+            const term = terms.find((t) => norm(t.url) === norm(url));
+            if (!term) return null;
+            const found = await detail(term.id);
+            if (!found.backlinks.length) return null;
+            return { term: found.term || term, backlinks: found.backlinks };
+        } catch { return null; }
+    }
+    return { list, detail, backlinksForUrl };
 }
 
-module.exports = { createTermsClient, cleanTerm };
+function cleanBacklink(b) {
+    if (!b || typeof b !== 'object') return null;
+    const url = typeof b.url === 'string' ? b.url.trim() : '';
+    if (!HTTPS.test(url)) return null;
+    return {
+        url,
+        title: typeof b.title === 'string' ? b.title.trim().slice(0, 200) : '',
+        site: typeof b.site === 'string' ? b.site.trim().slice(0, 80) : '',
+    };
+}
+
+module.exports = { createTermsClient, cleanTerm, cleanBacklink };

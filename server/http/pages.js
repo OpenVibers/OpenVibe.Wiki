@@ -469,12 +469,14 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
             infoboxTargets.set(x.value, content.parseTarget(x.value, space.slug) || { space: space.slug, slug: '-', title: x.value });
         }
         await Promise.all([...infoboxTargets].map(async ([value, target]) => infoboxLinks.set(value, await svc.resolveLink(target, req.actor))));
-        const [bodyHtml, discussion, pv] = await Promise.all([
+        const [bodyHtml, discussion, pv, mentions] = await Promise.all([
             svc.renderRevision(space, v.revision, req.actor),
             v.isPublishedRevision ? await discussionFor(space, page, req.actor, req.ip) : { state: 'not_public' },
             open && v.isPublishedRevision && pageViews
                 ? pageViews.decorate(page, space, req.actor && req.actor.subject).catch(() => null)
                 : null,
+            // The network mentions strip is best-effort (null on any registry failure) and published-only.
+            open && v.isPublishedRevision ? termsClient.backlinksForUrl(svc.pageUrl(space, page)) : null,
         ]);
         const url = svc.pageUrl(space, page);
         const crumbsLd = [{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }, { name: v.revision.fields.title, url }];
@@ -491,7 +493,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         ].filter(Boolean) : null;
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
         if (open && v.isPublishedRevision && pageViews && typeof pageViews.noteBotView === 'function') pageViews.noteBotView(req, page);
-        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv }), {
+        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv, mentions }), {
             decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewScripts: !!pv,
             ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
             searchItems: await searchItemsFor(space, page, req.actor),

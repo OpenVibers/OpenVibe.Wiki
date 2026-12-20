@@ -475,7 +475,7 @@ function reviewBadge(v) {
     return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span></p>` : '';
 }
 
-function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null, pageViews = null }) {
+function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null, pageViews = null, mentions = null }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
@@ -510,6 +510,7 @@ ${raw(infoboxHtml(v.infobox, resolve, outRel(space), { media: (id) => { const a 
 ${raw(mediaHtml(v.attachments, mediaUrl, new Set([...mediaRefs(v.revision.content), ...v.infobox.filter((x) => x.type === 'media').map((x) => x.value)])))}
 ${raw(citationsHtml(v.citations, `${base}/sources${v.isPublishedRevision ? '' : `?rev=${rev.number}`}`, outRel(space)))}
 ${v.children.length ? html`<section><h2>Subpages</h2><ul>${v.children.map((c) => html`<li><a href="${wpath(space, c)}">${c.title}</a></li>`)}</ul></section>` : ''}
+${mentions ? mentionsStrip(mentions) : ''}
 ${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.map((b) => html`<li><a href="${wpath(b.space, b.page)}">${b.page.title}</a>${b.space.id !== space.id ? html` <span class="wk-muted">(${b.space.name})</span>` : ''}</li>`)}</ul></section>` : ''}
 <footer class="wk-meta"><p>${viewMeta || ''}Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
 ${v.disclosure ? html`<p class="wk-ai wk-ai-footer" role="note"><strong>${v.disclosure.short}.</strong> ${v.disclosure.long}</p>` : ''}
@@ -766,6 +767,12 @@ const GLOSSARY_KINDS = [
 ];
 
 /** The network glossary (plan-link-graph piece 7): every registry term, grouped by kind. */
+/** The network mentions strip (plan-link-graph piece 3): pages across OpenVibe that link this term. */
+function mentionsStrip({ term, backlinks }) {
+    if (!term || !backlinks || !backlinks.length) return raw('');
+    return raw(html`<section aria-label="Mentioned across OpenVibe"><h2>Mentioned across OpenVibe</h2><p class="muted">Pages that link “${term.label}”.</p><ul>${backlinks.map((b) => html`<li><a href="${b.url}">${b.title || b.url}</a>${b.site ? html` <span class="wk-muted">(${b.site})</span>` : ''}</li>`)}</ul></section>`);
+}
+
 function glossaryPage({ terms = [], version = '' } = {}) {
     const byKind = new Map();
     for (const term of terms) {
@@ -818,5 +825,5 @@ module.exports = {
     vipGateBody, sharedGateBody,
     home, homeJsonLd, spacePage, articlePage, relatedPlace, historyPage, sourcesPage, diffPage, editPage, formValuesFromRevision, newSpacePage,
     spaceSettingsPage, importPage, pageSettingsPage, revertPage, confirmPublishPage, proposalsPage, searchPage, recentPage,
-    signInPage, errorBody, glossaryPage, wpath, VIS_LABEL,
+    signInPage, errorBody, glossaryPage, mentionsStrip, wpath, VIS_LABEL,
 };
