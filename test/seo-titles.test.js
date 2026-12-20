@@ -34,4 +34,13 @@ const site = ld.find((j) => j['@type'] === 'WebSite');
 assert.ok(site, 'homeJsonLd carries a WebSite node');
 assert.strictEqual(site.description, SHARED, 'WebSite description is the shared summary');
 
+// The JSON-LD literal is shared, not copied: views.js must not carry its own copy of the string.
+const viewsSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'server', 'render', 'views.js'), 'utf8');
+assert.ok(!viewsSrc.includes(SHARED), 'views.js does not duplicate the shared summary literal');
+assert.ok(viewsSrc.includes('DEFAULT_DESCRIPTION'), 'views.js imports the shared summary constant');
+
+// The agent summary is pinned too: /.well-known/agent.json purpose stays the richer agent-facing text.
+const descriptor = require('../server/agent-descriptor');
+assert.strictEqual(descriptor.purpose, 'Wikis with page trees, immutable revision history, citations attached to the revision that used them, infoboxes and internal links, and a discussion thread on every page.', 'agent summary stays pinned');
+
 console.log('seo-titles: ok');
