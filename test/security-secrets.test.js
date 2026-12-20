@@ -4,7 +4,8 @@
  * class). The Wiki boots with a sentinel as its Network OAuth client secret and as the service token
  * it presents to Community, Sources, Media, VIP and Events; every outbound call it makes carries the
  * token (the stub records them). Then every route the booted app has (listed from Express's router
- * stack, test/security-crawl.js) is requested as anonymous, a user, the owner of a space and
+ * stack, test/security-crawl.js, and the routes that walk cannot see - the mounted Share API, the agent
+ * discovery documents and the Markdown twins, written by hand) is requested as anonymous, a user, the owner of a space and
  * Network staff, with real and nonsense ids, plus the probes (/api/health, /api/ready), unknown
  * paths, every write route with a broken body, and the sign-in callback with a forged code (it
  * posts the client secret to Network: the error it answers with must not echo it). No body or
@@ -14,7 +15,7 @@
  */
 const assert = require('assert');
 const H = require('./helpers');
-const { getPaths, crawl, listRoutes, expand, leaks } = require('./security-crawl');
+const { getPaths, crawl, crawlWrites } = require('./security-crawl');
 
 const SECRETS = {
     OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-wiki-oauth-client',
@@ -68,50 +69,22 @@ const SECRETS = {
         });
 
         await check('every write route with a broken body, and with a body that makes the Wiki call another service: the answer names no secret', async () => {
-            const found = [];
-            // The matrix is counted, not assumed: every write route, method and path, as every
-            // token and with every body, and every one of them must have got a response that could be read.
-            let asked = 0;
-            let expected = 0;
-            let answered = 0;
-            const missed = [];
-            // The write half of this suite asks one broken body at a time: this loop, one request after
-            // the other. The number is named here and the requests in flight are counted below, so the
-            // claim cannot drift from the code.
+            // The write half is the crawler's own (test/security-crawl.js): the same matrix as the GET half
+            // (every write route and path, as every person, with every body), asked through the same request
+            // function, so the count is the count of the requests that really went out. The write half asks
+            // one body at a time: the number is named here and the crawler counts the requests in flight,
+            // so the claim cannot drift from the code.
             const WRITE_CONCURRENCY = 1;
-            let writeInFlight = 0;
-            let writeMostInFlight = 0;
+            const bodies = ['{"broken": ', JSON.stringify({ title: 'x', body: H.LONG, media_id: 'med_x', citations: cite, decision: 'approve', visibility: 'public' })];
             const values = (name) => (name === 'space' ? ['notes'] : name === 'slug' ? ['open-page'] : [page.id]);
-            for (const route of listRoutes(h.app)) {
-                const methods = route.methods.filter((m) => ['post', 'put', 'patch', 'delete'].includes(m));
-                for (const method of methods) {
-                    for (const p of expand(route.path, values)) {
-                        for (const token of [null, people.owner]) {
-                            for (const raw of ['{"broken": ', JSON.stringify({ title: 'x', body: H.LONG, media_id: 'med_x', citations: cite, decision: 'approve', visibility: 'public' })]) {
-                            expected++;
-                            writeInFlight++;
-                            if (writeInFlight > writeMostInFlight) writeMostInFlight = writeInFlight;
-                                let res;
-                                try {
-                                    res = await fetch(h.base + p, { method: method.toUpperCase(), headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}`, cookie: `ov_token=${token}` } : {}), origin: 'http://wiki.test' }, body: raw, redirect: 'manual' });
-                                } catch (e) { res = { status: 0, text: '', headers: {} }; missed.push(method + ' ' + p); }
-                                writeInFlight--;
-                                asked++;
-                                if (res.status) answered++;
-                                const text = await res.text();
-                                for (const l of leaks({ text, headers: res.headers }, SECRETS)) found.push(`${method} ${p} → ${res.status} carries ${l.label}`);
-                            }
-                        }
-                    }
-                }
-            }
-            assert.equal(asked, expected, `every write route, method and path was asked as every token, with every body (${asked} of ${expected})`);
-            assert.equal(writeMostInFlight, WRITE_CONCURRENCY, 'the write half asks ' + WRITE_CONCURRENCY + ' broken body at a time (' + writeMostInFlight + ' in flight)');
-            assert.equal(answered, asked, `every write request got a response (${answered} of ${asked})`);
-            assert.deepStrictEqual(missed, [], `every write request reached the app and its answer could be read: ${missed.join(", ")}`);
-            process.stdout.write(`  ${asked} write requests: every write route, method and path, as every token and with every body
-`);
-            assert.deepStrictEqual(found, []);
+            const r = await crawlWrites(h, H.req, h.app, values, { anonymous: null, owner: people.owner }, SECRETS, { concurrency: WRITE_CONCURRENCY, bodies, origin: 'http://wiki.test' });
+            assert.equal(r.asked, r.expected, 'every write route, method and path was asked as every token, with every body (' + r.asked + ' of ' + r.expected + ')');
+            assert.equal(r.mostInFlight, WRITE_CONCURRENCY, 'the write half asks ' + WRITE_CONCURRENCY + ' broken body at a time (' + r.mostInFlight + ' in flight)');
+            assert.equal(r.answered, r.asked, 'every write request got an answer that could be read (' + r.answered + ' of ' + r.asked + ')');
+            assert.deepStrictEqual(r.missed, [], 'every write request reached the app and its answer could be read: ' + r.missed.join(', '));
+            assert.deepStrictEqual(r.outcomes, { read: r.asked, refused: 0, timeout: 0, unreadable: 0 }, 'every write request was answered and its body read');
+            process.stdout.write('  ' + r.asked + ' write requests: every write route, method and path, as every token and with every body\n');
+            assert.deepStrictEqual(r.found, []);
         });
 
         await check('the sentinels are live: the Wiki really sent them to the services it called', async () => {

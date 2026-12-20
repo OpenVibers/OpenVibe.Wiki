@@ -59,11 +59,18 @@ async function boot({ env = {}, fetch: fetchImpl, db: givenDb = null, now, worke
     return { ...h, stop, base, closeDb: owned ? owned.close : async () => {} };
 }
 
-async function req(h, method, p, { token, body, form, headers = {}, cookie } = {}) {
+/** How a request that did not end in an answer ended: the wait ran out, or the socket was refused. */
+function outcomeOf(e) {
+    const timedOut = !!(e && (e.name === 'TimeoutError' || e.name === 'AbortError' || e.code === 'UND_ERR_HEADERS_TIMEOUT' || e.code === 'ETIMEDOUT' || e.code === 'ABORT_ERR' || /timed? ?out/i.test(String(e.message || ''))));
+    return timedOut ? 'timeout' : 'refused';
+}
+
+async function req(h, method, p, { token, body, raw, form, headers = {}, cookie, timeoutMs = 0 } = {}) {
     const hs = { ...headers };
     if (token) hs.Authorization = `Bearer ${token}`;
     if (cookie) hs.Cookie = cookie;
     let payload;
+    if (raw !== undefined) payload = raw;            // the exact bytes: a broken body must stay broken
     if (body !== undefined) { hs['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
     if (form !== undefined) {
         hs['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -71,11 +78,25 @@ async function req(h, method, p, { token, body, form, headers = {}, cookie } = {
         for (const [k, v] of Object.entries(form)) for (const x of [].concat(v)) params.append(k, x == null ? '' : String(x));
         payload = params.toString();
     }
-    const res = await fetch(h.base + p, { method, headers: hs, body: payload, redirect: 'manual' });
-    const text = await res.text();
+    const opts = { method, headers: hs, body: payload, redirect: 'manual' };
+    if (timeoutMs > 0) opts.signal = AbortSignal.timeout(timeoutMs);
+    let res;
+    try {
+        res = await fetch(h.base + p, opts);
+    } catch (e) {
+        // The answer never came: the request was refused, or it ran out of time. The caller is told which.
+        throw Object.assign(e instanceof Error ? e : new Error(String(e)), { how: outcomeOf(e) });
+    }
+    let text = '';
+    try {
+        text = await res.text();
+    } catch (e) {
+        // The answer came but its body could not be read: another thing from a refused request.
+        throw Object.assign(e instanceof Error ? e : new Error(String(e)), { how: outcomeOf(e) === 'timeout' ? 'timeout' : 'unreadable' });
+    }
     let json = null;
     try { json = JSON.parse(text); } catch { /* html or text */ }
-    return { status: res.status, headers: res.headers, text, json };
+    return { status: res.status, headers: res.headers, text, json, how: 'read' };
 }
 
 const cookieFor = (token) => `ov_token=${token}`;

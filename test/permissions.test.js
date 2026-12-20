@@ -72,6 +72,15 @@ const H = require('./helpers');
         assert.ok((await H.req(h, 'GET', '/api/v1/spaces', { token: tok(viewer) })).json.spaces.some((s) => s.slug === 'garden'));
         // Staff get no silent access to a private user space.
         assert.strictEqual((await H.req(h, 'GET', '/w/garden/tomatoes', { cookie: H.cookieFor(tok(staff, 'admin')) })).status, 404);
+        // ... and the share API is not a way around it: staff read no share record of a page they do not
+        // own, and no title of it either.
+        let share = await H.req(h, 'GET', `/api/v1/page/${pageId}/share`, { token: tok(staff, 'admin') });
+        assert.strictEqual(share.status, 404, 'staff get no share record of a user page');
+        assert.ok(!share.text.includes('Tomatoes'), 'and no title of it');
+        // The page's own share owner (the editor who wrote it) reads their share record.
+        share = await H.req(h, 'GET', `/api/v1/page/${pageId}/share`, { token: tok(editor) });
+        assert.strictEqual(share.status, 200, share.text);
+        assert.ok(share.text.includes('Tomatoes'), 'and it names the page');
         // A watcher who loses access is not notified.
         await h.svc.watch(pageId, { kind: 'user', subject: viewer }, true);
         await h.db.prepare('INSERT INTO wiki_watchers (page_id, subject, created_at) VALUES (?, ?, ?)').run(pageId, stranger, Date.now());
@@ -165,6 +174,16 @@ const H = require('./helpers');
         assert.strictEqual(r.json.published, false);
         assert.strictEqual((await h.svc.pageById(p2.page_id)).state, 'draft');
         assert.strictEqual((await H.req(h, 'GET', '/w/garden/peppers')).status, 404);
+
+        // A page shared with named people: the gate holds for staff too (they are not on the list).
+        const board = await H.req(h, 'POST', '/api/v1/spaces/garden/pages', { token: tok(editor), body: { title: 'Board pack', body: H.LONG, citations: [{ url: 'https://example.org/b', retrieved_at: '2026-09-01T00:00:00Z' }] } });
+        assert.strictEqual(board.status, 201, board.text);
+        const boardId = board.json.page.id;
+        assert.strictEqual((await H.req(h, 'POST', `/api/v1/pages/${boardId}/publish`, { token: tok(editor), body: {} })).status, 200);
+        assert.strictEqual((await H.req(h, 'PUT', `/api/v1/page/${boardId}/share`, { token: tok(editor), body: { audience: 'people' } })).status, 200);
+        assert.strictEqual((await H.req(h, 'GET', '/w/garden/board-pack', { cookie: H.cookieFor(tok(staff, 'admin')) })).status, 404, 'staff read no page shared with named people');
+        assert.strictEqual((await H.req(h, 'GET', '/w/garden/board-pack', { cookie: H.cookieFor(tok(stranger)) })).status, 404, 'and neither does a stranger');
+        assert.strictEqual((await H.req(h, 'GET', '/w/garden/board-pack', { cookie: H.cookieFor(tok(editor)) })).status, 200, 'the page owner still reads it');
         console.log('permissions ok');
     } finally {
         await h.stop();
