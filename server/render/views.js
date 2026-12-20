@@ -312,7 +312,7 @@ ${v.pages.length ? html`<ol class="wk-vp-pages">${v.pages.map(pageRow)}</ol>` : 
 /** The home's structured data: the site (with its search), the official pages it lists, and the questions it answers. */
 function homeJsonLd({ shelves = new Map(), spaces = [], baseUrl }) {
     const SITE = String(baseUrl).replace(/\/+$/, '');
-    const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Wiki', url: `${SITE}/`,
+    const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Wiki', url: `${SITE}/`, description: 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.',
         potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${SITE}/search?q={search_term_string}` }, 'query-input': 'required name=search_term_string' } }];
     const items = [];
     for (const s of spaces) {
