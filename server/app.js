@@ -109,6 +109,32 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
     app.get('/api/ready', ready.handler);
     // GET /openapi.json: the API document, generated from the table the /api/v1 router mounts (http/openapi.js).
     require('./http/openapi').mount(app);
+    // The site's own feed list (openvibe-shared/feed-source; plan §10c feed coverage v2): Network's one
+    // reader polls GET /api/v1/feed/public on every open site. The list is the public one: only published,
+    // public pages the indexability gate lets into feeds, newest changes first.
+    {
+        const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+        const ssr = require('openvibe-publishing/ssr');
+        app.get(FEED_PATH, createFeedSource({ site: 'wiki', siteName: 'Wiki', origin: config.baseUrl, list: async ({ limit }) => {
+            const changes = await svc.recentChanges(Math.min(200, Math.max(50, limit * 4)));
+            const items = [];
+            for (const x of changes) {
+                if (!x || !x.decision || !x.decision.listable) continue;
+                const { space, page, rev } = x;
+                const at = new Date(page.revision_published_at || page.published_at || rev.createdAt);
+                if (!Number.isFinite(at.getTime())) continue;
+                const title = String((rev.fields && rev.fields.title) || page.title || '').trim();
+                if (!title) continue;
+                items.push({
+                    id: page.id, type: 'page', kind: 'wiki', title,
+                    text: (rev.fields && rev.fields.summary) || ssr.markdownToText(rev.content, 280),
+                    url: svc.pageUrl(space, page), at: at.toISOString(),
+                });
+                if (items.length >= limit) break;
+            }
+            return items;
+        } }));
+    }
 
     // Imports are the heaviest writes (up to 200 pages in one transaction): a few per hour.
     app.post(['/api/v1/spaces/:space/import', '/s/:space/import'], limiter(60 * 60000, 20));

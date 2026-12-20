@@ -276,6 +276,17 @@ route('post', '/proposals/{id}/review', {
     requestBody: body({ type: 'object', required: ['decision'], properties: { decision: { type: 'string', enum: ['approved', 'rejected'] }, note: nullable('string'), publish: { type: 'boolean', default: true } } }),
     responses: { 200: json('The reviewed proposal', { type: 'object', properties: { proposal: { type: 'object' }, published: { type: 'boolean' } } }), ...errors() },
 });
+route('get', '/feed/public', {
+    operationId: 'getPublicFeed', summary: 'The public site feed list Network reads (openvibe-shared/feed-source)', tags: ['feed'], security: ANONYMOUS,
+    parameters: [query('limit', { type: 'integer', minimum: 1, maximum: 100 }, 'Newest public pages to list (1–100, default 50)')],
+    description: 'Public, published, listable wiki pages for Network\'s one feed. CORS *, public max-age 60 and an ETag.',
+    responses: { 200: json('The site feed list', { type: 'object', required: ['site', 'site_name', 'items'], properties: {
+        site: str({ enum: ['wiki'] }), site_name: str(), generated_at: str({ format: 'date-time' }),
+        items: arrayOf({ type: 'object', required: ['id', 'type', 'kind', 'title', 'url', 'at'], properties: {
+            id: str(), type: str({ enum: ['page'] }), kind: str({ enum: ['wiki'] }), title: str(), text: str(), url: str(), at: str({ format: 'date-time' }),
+        } }),
+    } }), 503: json('The list is not available right now') },
+});
 route('get', '/search', {
     operationId: 'search', summary: 'Search published pages', tags: ['search'], security: ANONYMOUS, parameters: [
         query('q', str({ maxLength: 200 }), 'Required'), query('space', str(), 'Limit to one space slug'), query('limit', { type: 'integer', minimum: 1, maximum: 100 })],
@@ -312,7 +323,7 @@ function openapi() {
             contact: { name: 'OpenVibers', url: 'https://github.com/OpenVibers/OpenVibe.Wiki', email: 'contact@openvibe.network' },
         },
         servers: [{ url: SITE }],
-        tags: ['spaces', 'pages', 'revisions', 'citations', 'media', 'proposals', 'search', 'vibes'].map((name) => ({ name })),
+        tags: ['spaces', 'pages', 'revisions', 'citations', 'media', 'proposals', 'search', 'feed', 'vibes'].map((name) => ({ name })),
         components: {
             securitySchemes: {
                 bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'A Network user JWT (people) or a service token for audience openvibe.wiki carrying the route\'s capability, acting for the person named in X-OV-Subject' },
