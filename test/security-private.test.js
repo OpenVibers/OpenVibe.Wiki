@@ -85,6 +85,11 @@ const { getPaths, crawl } = require('./security-crawl');
             // A members page is for any signed-in account: only anonymous must not see it.
             const signedIn = Object.fromEntries(Object.entries(SECRET).filter(([k]) => k !== 'membersWords'));
             const r = await crawl(h, H.req, paths, { anonymous: null, stranger: strangerTok, staff: staffTok }, (who) => (who === 'anonymous' ? SECRET : signedIn));
+        const matrix = paths.length * Object.keys({ anonymous: null, stranger: strangerTok, staff: staffTok }).length;
+        assert.equal(r.asked, matrix, "every path was asked as every person (" + r.asked + " of " + matrix + ")");
+        assert.equal(r.answered, matrix, "every request got a response (" + r.answered + " of " + matrix + ")");
+        assert.deepStrictEqual(r.missed, [], "every request reached the app and its answer could be read: " + r.missed.join(", "));
+        process.stdout.write("  " + matrix + " requests: " + paths.length + " paths as " + Object.keys({ anonymous: null, stranger: strangerTok, staff: staffTok }).length + " people\n");
             console.log(`    (${paths.length} paths × 3 people; answers ${JSON.stringify(r.statuses)})`);
             assert.ok(r.answered >= paths.length * 2);
             assert.deepStrictEqual(r.found, []);

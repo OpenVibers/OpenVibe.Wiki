@@ -90,14 +90,17 @@ async function crawl(h, req, paths, people, needlesFor, { concurrency = 6 } = {}
     const found = [];
     const statuses = {};
     let answered = 0;
+    let asked = 0;
+    const missed = [];
     for (const [who, token] of Object.entries(people)) {
         const needles = needlesFor(who);
         const queue = [...paths];
         await Promise.all(Array.from({ length: concurrency }, async () => {
             while (queue.length) {
                 const p = queue.shift();
+                asked++;
                 let r;
-                try { r = await req(h, 'GET', p, token ? { token, cookie: `ov_token=${token}` } : {}); } catch (e) { r = { status: 0, text: '', headers: {} }; }
+                try { r = await req(h, 'GET', p, token ? { token, cookie: `ov_token=${token}` } : {}); } catch (e) { r = { status: 0, text: '', headers: {} }; missed.push(who + ' GET ' + p); }
                 if (r.status) answered++;
                 const cls = r.status ? `${String(r.status)[0]}xx` : 'none';
                 statuses[cls] = (statuses[cls] || 0) + 1;
@@ -105,7 +108,50 @@ async function crawl(h, req, paths, people, needlesFor, { concurrency = 6 } = {}
             }
         }));
     }
-    return { found, answered, statuses };
+    return { found, answered, asked, missed, statuses };
 }
 
-module.exports = { listRoutes, expand, getPaths, leaks, crawl };
+/** Every write route of the app with its parameters filled: [{ method, path }], one per route and path. */
+function writePaths(app, values) {
+    const out = [];
+    for (const route of listRoutes(app)) {
+        for (const method of route.methods.filter((m) => ["post", "put", "patch", "delete"].includes(m))) {
+            for (const p of expand(route.path, values)) out.push({ method, path: p });
+        }
+    }
+    return out;
+}
+
+/**
+ * Every write route with a broken body, as every person: the same matrix as the crawl (every write route
+ * and path, every person, one address per request) and the same counted requests. The write half was the
+ * other way the file reached a secret. A request that never reached the app is counted as asked but not as
+ * answered, and the test says every one of them must have been answered.
+ */
+const BROKEN = '{"broken": ';
+async function crawlWrites(t, app, values, people, needles, { concurrency = 1, body = BROKEN } = {}) {
+    const tasks = [];
+    for (const { method, path: p } of writePaths(app, values)) {
+        for (const [who, as] of Object.entries(people)) tasks.push({ who, as, method, path: p });
+    }
+    const found = [];
+    const statuses = {};
+    let answered = 0;
+    let asked = 0;
+    const missed = [];
+    const queue = [...tasks];
+    await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (queue.length) {
+            const task = queue.shift();
+            asked++;
+            let r;
+            try { r = await t.get(task.path, { method: task.method.toUpperCase(), ...(task.as ? { as: task.as } : {}), body, headers: { "content-type": "application/json", "x-forwarded-for": nextAddress() } }); } catch (e) { r = { status: 0, text: "", headers: {} }; missed.push(task.who + " " + task.method + " " + task.path); }
+            if (r.status) answered++;
+            const cls = r.status ? String(r.status)[0] + "xx" : "none";
+            statuses[cls] = (statuses[cls] || 0) + 1;
+            for (const l of leaks(r, needles)) found.push(task.who + ": " + task.method + " " + task.path + " to " + r.status + " carries " + l.label + " in its " + l.where);
+        }
+    }));
+    return { found, answered, asked, missed, expected: tasks.length, statuses };
+}
+module.exports = { writePaths, crawlWrites, listRoutes, expand, getPaths, leaks, crawl };
