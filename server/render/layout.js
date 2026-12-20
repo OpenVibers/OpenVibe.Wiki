@@ -25,10 +25,13 @@ const serve = require('openvibe-shared/serve');
 
 const SITE_NAME = 'OpenVibe.Wiki';
 const NETWORK_URL = 'https://openvibe.network';
-const DEFAULT_DESCRIPTION = 'OpenVibe.Wiki: wikis with page trees, revision history, citations and discussion, part of the OpenVibe network.';
+// The one home summary: the layout default, the AI summary (llms.txt/llms-full
+// and the home ai-summary meta), the home route's description and the WebSite
+// JSON-LD (identical literal in views, pinned by test) all serve this text.
+const DEFAULT_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
 // The one AI summary for the site: /llms.txt and /llms-full.txt publish it, and the home page carries it
 // as the shell's ai-summary meta / WebPage JSON-LD (openvibe-publishing/layout forwards `summary`).
-const AI_SUMMARY = 'Wikis of the OpenVibe network: page trees, immutable revisions, citations attached to the revision that used them, infoboxes and internal links.';
+const AI_SUMMARY = DEFAULT_DESCRIPTION;
 const NAV_LINKS = [
     { label: 'Wikis', href: '/' },
     { label: 'Recent changes', href: '/recent' },
@@ -117,7 +120,7 @@ function renderPage(o) {
         siteName: SITE_NAME,
         lang: 'en',
         // The front page's title says what the site is (search results show it); every other page is "<page> · OpenVibe.Wiki".
-        title: o.title ? `${o.title} · ${SITE_NAME}` : o.path === '/' ? `${SITE_NAME}: wikis with full history and cited sources` : SITE_NAME,
+        title: o.title ? `${o.title} · ${SITE_NAME}` : o.path === '/' ? `Wikis with full history and cited sources · ${SITE_NAME}` : SITE_NAME,
         description: o.description || DEFAULT_DESCRIPTION,
         summary: o.summary,
         canonical,

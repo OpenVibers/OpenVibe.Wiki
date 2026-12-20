@@ -47,7 +47,7 @@ const { createTermsClient } = require('../wiki/terms');
 const sharedSeo = require('openvibe-shared/seo');
 
 // What the home says in search results and share cards (≤ 160 characters).
-const HOME_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
+const HOME_DESCRIPTION = AI_SUMMARY;
 
 function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }), pageViews = null }) {
     const router = express.Router();
