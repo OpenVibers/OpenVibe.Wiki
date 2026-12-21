@@ -480,8 +480,11 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
                 : null,
         ]);
         const url = svc.pageUrl(space, page);
-        // Registry terms link in the published body only; another revision reads exactly as written.
-        const articleHtml = v.isPublishedRevision ? await termsLinker.linkArticleBody(bodyHtml, { self: url }) : bodyHtml;
+        // Registry terms link in the published body of a page the public can see, and nowhere else:
+        // a page in a restricted space, a restricted page and a page somebody was given access to
+        // read exactly as they were written, for the person who may read them. The registry names
+        // are not published by rewording a page the public cannot see.
+        const articleHtml = (open && v.isPublishedRevision) ? await termsLinker.linkArticleBody(bodyHtml, { self: url }) : bodyHtml;
         const crumbsLd = [{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }, { name: v.revision.fields.title, url }];
         // The gate decides robots for the published revision; any other revision is noindex.
         const decision = v.isPublishedRevision ? v.decision : { ...v.decision, indexable: false, robots: 'noindex, nofollow', canonical: url };
