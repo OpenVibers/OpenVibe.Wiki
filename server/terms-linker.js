@@ -9,27 +9,44 @@
  * fetched version and rides a short cache, so a page render never waits on more than the one fetch
  * in flight. Fail-open everywhere: no registry, a bad answer, or markup we do not recognise serves
  * the page unlinked rather than broken. Deterministic per registry version, like every consumer.
+ *
+ * A registry that is down is not asked again before its wait is over: the wait grows while the outage
+ * lasts (30 seconds, then twice that, up to fifteen minutes) and a fresh answer resets it. A page render
+ * must not turn an outage into a flood of fetches, and the page reads the same either way - the stale
+ * copy while the registry is away, unlinked while there is none.
  */
 const OVTerms = require('openvibe-shared/ov-terms');
 
 const REFRESH_MS = 5 * 60 * 1000;
+const BACKOFF_MS = 30 * 1000;
+const BACKOFF_MAX_MS = 15 * 60 * 1000;
 
-function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = console, refreshMs = REFRESH_MS } = {}) {
+function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = console, refreshMs = REFRESH_MS, backoffMs = BACKOFF_MS, backoffMaxMs = BACKOFF_MAX_MS } = {}) {
     let cache = null; // { matcher, at }
     let inflight = null;
+    let failures = 0; // the refreshes that failed in a row
+    let nextAt = 0; // when the next refresh may run
 
     async function matcher() {
         if (!baseUrl) return null;
-        if (cache && now() - cache.at < refreshMs) return cache.matcher;
+        // Inside the window - the copy is fresh, or the registry is down and its wait is not over - the page
+        // is served from what is here, and no fetch goes out.
+        if (now() < nextAt) return cache ? cache.matcher : null;
         if (!inflight) {
             inflight = (async () => {
                 const res = await fetchImpl(`${baseUrl}/api/v1/terms`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
                 if (!res.ok) throw new Error(`registry answered ${res.status}`);
                 const body = await res.json();
                 const terms = Array.isArray(body.terms) ? body.terms : [];
-                cache = { matcher: OVTerms.compile(terms, { version: body.version || null }), at: now() };
+                const at = now();
+                cache = { matcher: OVTerms.compile(terms, { version: body.version || null }), at };
+                failures = 0;
+                nextAt = at + refreshMs;
                 return cache.matcher;
             })().catch((e) => {
+                // The registry is away: wait before asking again, and wait longer every time.
+                failures += 1;
+                nextAt = now() + Math.min(backoffMs * 2 ** (failures - 1), backoffMaxMs);
                 log.warn(`[terms] registry unavailable, serving unlinked: ${e.message}`);
                 return cache ? cache.matcher : null;
             }).finally(() => { inflight = null; });
