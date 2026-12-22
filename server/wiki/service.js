@@ -1371,10 +1371,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 : await q.aiEditorPublicRevision.get(pageId, revision));
         },
 
+        // Only the live lease moves the retry state: an expired worker's late failure is no attempt, and a replacement
+        // reclaims the revision with the count it had.
         async deferAiEditorReview(pageId, revision, claimId, failures, delay) {
-            await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = ?
-                WHERE page_id = ? AND revision = ? AND claim_id = ?
-                AND EXISTS (SELECT 1 ${aiEditorPublicRevision})`).run(failures, now() + delay, pageId, revision, claimId, pageId, revision);
+            const at = now();
+            return Boolean(await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = ?
+                WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ?
+                AND EXISTS (SELECT 1 ${aiEditorPublicRevision}) RETURNING page_id`).get(failures, at + delay, pageId, revision, claimId, at, pageId, revision));
         },
 
         /**

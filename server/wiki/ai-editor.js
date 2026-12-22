@@ -82,12 +82,15 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
         // The key names what is checked (a README that changed is a new question; the same text, the same answer) and
         // the try (a failed run is never asked for again under its own key).
         const what = crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
-        // A new publication or lost lease while fetching sources cancels this dispatch.
-        if (!await svc.aiEditorReviewIsCurrent(x.page.id, n, claimId)) return null;
+        // A new publication, an unpublish, a privacy change or a lost lease cancels this dispatch: checked after the
+        // sources are read and again after the service token is in hand, right before the run is created.
+        const current = () => svc.aiEditorReviewIsCurrent(x.page.id, n, claimId);
+        if (!await current()) return null;
         let r;
         try {
-            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000 });
+            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000, beforeSend: current });
         } catch (err) {
+            if (err && err.code === 'run.cancelled_before_send') return null;
             if (!/^policy\./.test(String(err && err.code || ''))) throw err;
             return await record('rejected', `OpenVibe's AI editor would not review this page (${String(err.code)}). A person reviews it.`);
         }
