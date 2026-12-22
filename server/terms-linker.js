@@ -14,12 +14,23 @@
  * lasts (30 seconds, then twice that, up to fifteen minutes) and a fresh answer resets it. A page render
  * must not turn an outage into a flood of fetches, and the page reads the same either way - the stale
  * copy while the registry is away, unlinked while there is none.
+ *
+ * Only a real registry answer replaces the copy: an object with a terms list (and, when it says how
+ * many, exactly that many). A 200 maintenance or status body is an outage, not an empty registry, so
+ * it keeps the last good links and waits like any other failure; a valid empty list does unlink.
  */
 const OVTerms = require('openvibe-shared/ov-terms');
 
 const REFRESH_MS = 5 * 60 * 1000;
 const BACKOFF_MS = 30 * 1000;
 const BACKOFF_MAX_MS = 15 * 60 * 1000;
+
+/** The terms of a real registry answer, or null for anything else (a status page, a partial list). */
+function registryTerms(body) {
+    if (!body || typeof body !== 'object' || !Array.isArray(body.terms)) return null;
+    if (body.count !== undefined && body.count !== body.terms.length) return null;
+    return body.terms;
+}
 
 function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = console, refreshMs = REFRESH_MS, backoffMs = BACKOFF_MS, backoffMaxMs = BACKOFF_MAX_MS } = {}) {
     let cache = null; // { matcher, at }
@@ -37,7 +48,8 @@ function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = c
                 const res = await fetchImpl(`${baseUrl}/api/v1/terms`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
                 if (!res.ok) throw new Error(`registry answered ${res.status}`);
                 const body = await res.json();
-                const terms = Array.isArray(body.terms) ? body.terms : [];
+                const terms = registryTerms(body);
+                if (!terms) throw new Error('registry answered without a terms list');
                 const at = now();
                 cache = { matcher: OVTerms.compile(terms, { version: body.version || null }), at };
                 failures = 0;
@@ -67,4 +79,4 @@ function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = c
     return { linkArticleBody };
 }
 
-module.exports = { createTermsLinker };
+module.exports = { createTermsLinker, registryTerms };
