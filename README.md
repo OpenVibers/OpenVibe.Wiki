@@ -320,7 +320,7 @@ Production: `/opt/openvibe.wiki`, env `/etc/openvibe/wiki.env`, unit
 - PostgreSQL 18 and Valkey 9 (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
 - `openvibe-publishing` v1.12.3 (async PostgreSQL stores, ingest and publication chassis), `openvibe-contracts`
-  v0.379.0, `openvibe-shared` v4.486.0
+  v0.379.0, `openvibe-shared` v4.487.0
   (Frame, release, metrics, readiness, SEO helpers, legal pages), `openvibe-sdk` v0.226.0 (db, auth, PostgreSQL
   events outbox, per-actor limits, account export and deletion, testing) — pinned release tarballs.
 - OpenVibe.Network (SSO, JWKS, service principal `wiki`), OpenVibe.Events, OpenVibe.Community,
@@ -448,8 +448,8 @@ implemented service. Still open: a person's review of the 42 seed pages (until t
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.484.0
+- openvibe-contracts: v0.485.0
 - openvibe-sdk: v0.226.0
-- openvibe-shared: v4.486.0
+- openvibe-shared: v4.487.0
 - openvibe-publishing: v1.12.3
 <!-- versions:end -->
