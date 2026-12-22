@@ -102,7 +102,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         send(req, res, 403, views.vipGateBody({ title: page ? page.title : space.name, spaceName: space.name, joinUrl: r.joinUrl, signedIn: !!req.actor.subject, signInUrl: `/auth/login?next=${encodeURIComponent(req.originalUrl)}` }), { title: 'For VIP members', robots: 'noindex, nofollow' });
         return true;
     };
-    const needSignIn = (req, res, message) => send(req, res, 401, views.signInPage({ next: req.originalUrl, message }), { title: 'Sign in', robots: 'noindex, nofollow' });
+    const needSignIn = (req, res, message, next = req.originalUrl) => send(req, res, 401, views.signInPage({ next, message }), { title: 'Sign in', robots: 'noindex, nofollow' });
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch((err) => {
         if (err && err.status && err.status < 500) return errorPage(req, res, err.status, 'That did not work', err.message);
         next(err);
@@ -205,7 +205,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         });
     }));
     router.post('/vibe', B('wiki.vibe.create'), form, wrap(async (req, res) => {
-        if (!req.actor.subject) return needSignIn(req, res, 'Sign in with your OpenVibe account to vibe a wiki.');
+        if (!req.actor.subject) return needSignIn(req, res, 'Sign in with your OpenVibe account to vibe a wiki.', views.vibeNext(req.body && req.body.topic));
         const b = req.body || {};
         try {
             if (!vibes) throw Object.assign(new Error('Generated wikis are not available here'), { status: 503 });
