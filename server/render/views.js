@@ -12,6 +12,7 @@ const { infoboxToText, mediaRefs } = require('../wiki/content');
 const { pickBlock, foldBlock } = require('./short');
 const { DEFAULT_DESCRIPTION } = require('./layout');
 const reviewKind = require('../wiki/review-kind');
+const { effectiveVisibility } = require('../wiki/access');
 
 const { html, raw } = ssr;
 const t = (v) => raw(ssr.timeTag(v));
@@ -19,7 +20,10 @@ const e = encodeURIComponent;
 const attrJson = (v) => String(JSON.stringify(v)).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;');
 /** A chip's id: the name, safe to put in an id. */
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-const VIS_LABEL = { public: 'Public', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members)', private: 'Private (people with a role in this wiki)' };
+// One set of audience words for the wiki, its default for new pages and each page (plan 235, 12-22): the wiki said Public
+// where a page said Everyone, and a page's private said Only me although everyone with a role in the wiki reads it
+// (wiki/access.js canReadVisibility). Everyone is the Share sheet's word for the same audience.
+const VIS_LABEL = { public: 'Everyone (anyone, signed in or not)', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members)', private: 'Private (people with a role in this wiki)' };
 
 /**
  * Who can read a page, among what its wiki allows (UI note #647, Codex at 390 px, 12-12: a new page in a Private wiki
@@ -27,13 +31,26 @@ const VIS_LABEL = { public: 'Public', members: 'Members (any signed-in OpenVibe 
  * stricter of the two (wiki/access.js effectiveVisibility), so the choices start at the wiki's own, which is the default.
  */
 const VIS_RANK = { public: 0, members: 1, vip: 2, private: 3 };
-function pageVisibilityField(space, chosen) {
+const visWord = (v) => (VIS_LABEL[v] || String(v)).split(' (')[0];
+/**
+ * The options of an audience select: what the wiki allows, the wiki's own first. `keep` (a page's stored choice) stays
+ * offered and chosen even when the wiki is narrower now, named as held to the wiki, so saving the form never rewrites it.
+ * UI note #648 (12-12): a private wiki offered Public for its new pages; a page is never wider than its wiki.
+ */
+function audienceOptions(space, chosen, { keep = false } = {}) {
     const floor = VIS_RANK[space.visibility] == null ? 0 : VIS_RANK[space.visibility];
-    const allowed = ['public', 'members', 'vip', 'private'].filter((v) => VIS_RANK[v] >= floor);
-    const pick = allowed.includes(chosen) ? chosen : allowed[0];
-    const name = (v) => (v === allowed[0] && floor > 0 ? `Same as the wiki: ${VIS_LABEL[v]}` : VIS_LABEL[v]);
-    return html`<label>Who can read it <select name="visibility">${allowed.map((v) => html`<option value="${v}"${pick === v ? raw(' selected') : ''}>${name(v)}</option>`)}</select></label>
-${floor > 0 ? html`<p class="muted">This wiki is ${VIS_LABEL[space.visibility].split(' (')[0].toLowerCase()}: a page can be narrower than its wiki, never wider.</p>` : ''}`;
+    const allowed = ['public', 'members', 'vip', 'private'].filter((v) => VIS_RANK[v] >= floor || (keep && v === chosen));
+    const pick = allowed.includes(chosen) ? chosen : allowed.find((v) => VIS_RANK[v] >= floor);
+    const name = (v) => (VIS_RANK[v] < floor ? `${VIS_LABEL[v]}, held to the wiki: ${visWord(space.visibility)}`
+        : v === space.visibility && floor > 0 ? `Same as the wiki: ${VIS_LABEL[v]}` : VIS_LABEL[v]);
+    return allowed.map((v) => html`<option value="${v}"${pick === v ? raw(' selected') : ''}>${name(v)}</option>`);
+}
+function narrowerNote(space) {
+    return VIS_RANK[space.visibility] > 0 ? html`<p class="wk-muted">This wiki is ${visWord(space.visibility).toLowerCase()}: a page can be narrower than its wiki, never wider.</p>` : '';
+}
+function pageVisibilityField(space, chosen) {
+    return html`<label>Who can read it <select name="visibility">${audienceOptions(space, chosen)}</select></label>
+${narrowerNote(space)}`;
 }
 
 function wpath(space, page) { return `/w/${e(space.slug)}/${e(page.slug)}`; }
@@ -654,15 +671,13 @@ function spaceSettingsPage({ space, roles, error = null, flash = null }) {
 <form method="post" action="/s/${e(space.slug)}/settings" class="wk-form">
 <label>Name <input type="text" name="name" maxlength="120" value="${space.name}"></label>
 <label>Description <input type="text" name="description" maxlength="1000" value="${space.description || ''}"></label>
-<label>Visibility <select name="visibility">${['public', 'members', 'vip', 'private'].map((v) => html`<option value="${v}"${space.visibility === v ? raw(' selected') : ''}>${VIS_LABEL[v]}</option>`)}</select></label>
-<p class="wk-muted">Making a wiki members-only or private removes its pages from sitemaps, feeds and OpenVibe.Search.</p>
+<label>Who can read this wiki <select name="visibility">${['public', 'members', 'vip', 'private'].map((v) => html`<option value="${v}"${space.visibility === v ? raw(' selected') : ''}>${VIS_LABEL[v]}</option>`)}</select></label>
+<p class="wk-muted">No page reads wider than its wiki. Making a wiki members-only or private removes its pages from sitemaps, feeds and OpenVibe.Search.</p>
 <p><button type="submit" name="op" value="settings">Save settings</button></p></form>
-<h2>New pages</h2>
+<h2 id="new-pages">New pages</h2>
 <form method="post" action="/s/${e(space.slug)}/settings" class="wk-form"><input type="hidden" name="op" value="sharing">
-${(() => { const floor = VIS_RANK[space.visibility] || 0; const allowed = ['public', 'members', 'vip', 'private'].filter((v) => VIS_RANK[v] >= floor); const pick = allowed.includes(space.default_visibility) ? space.default_visibility : allowed[0];
-    // UI note #648 (12-12): a private wiki offered Public for its new pages; a page is never wider than its wiki.
-    return html`<label>Who can read a new page <select name="default_visibility">${allowed.map((v) => html`<option value="${v}"${pick === v ? raw(' selected') : ''}>${v === allowed[0] && floor > 0 ? `Same as the wiki: ${VIS_LABEL[v]}` : VIS_LABEL[v]}</option>`)}</select></label>`; })()}
-<p class="wk-muted">This is only the starting choice; each page can differ in its own Share sheet.</p>
+<label>Who can read a new page <select name="default_visibility">${audienceOptions(space, space.default_visibility)}</select></label>
+<p class="wk-muted">This is the starting choice for pages made from now on. Pages that exist keep who can read them, unless you tick the box below. To change one page, open it and choose Page settings, then Who can read it.</p>
 <label class="wk-check"><input type="checkbox" name="apply" value="1"> Apply it to all existing pages in this wiki too</label>
 <p><button type="submit">Save the default</button></p></form>
 <h2>Roles</h2>
@@ -682,7 +697,9 @@ function pageSettingsPage({ space, page, v, parents, error = null, flash = null,
     const base = wpath(space, page);
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: base }, { name: 'Settings' }])}
 <section><h1>Settings of ${page.title}</h1>${error ? notice('error', error) : ''}${flash ? notice('ok', flash) : ''}
-<p>State: <strong>${page.state}</strong>${page.published_revision ? html` · published revision ${String(page.published_revision)}` : ''} · visibility ${page.visibility} (wiki: ${space.visibility})</p>
+<p>State: <strong>${page.state}</strong>${page.published_revision ? html` · published revision ${String(page.published_revision)}` : ''}</p>
+<p>Who can read it now: <strong>${VIS_LABEL[effectiveVisibility(space, page)]}</strong>${canManage ? html` · <a href="#visibility">Change</a>` : ''}</p>
+<p class="wk-muted">New pages in this wiki start as ${visWord(space.default_visibility || 'public')}. That default changes this page only if an owner applies it to all pages in ${canManage ? html`<a href="/s/${e(space.slug)}/settings#new-pages">wiki settings</a>` : 'wiki settings'}.</p>
 <p class="wk-share">${raw(kit.share({ title: page.title, url: shareUrl, kind: 'page', id: page.id }))}</p>
 <h2>Publish</h2>
 <form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="publish">
@@ -708,10 +725,11 @@ ${v.attachments.length ? html`<ul>${v.attachments.map((a) => html`<li><code>${a.
 <label>Alt text <input type="text" name="alt" maxlength="1000"></label>
 <label>Caption <input type="text" name="caption" maxlength="2000"></label>
 <p><button type="submit">Attach</button> <button type="submit" name="op" value="verify" formnovalidate>Check attachments against Media</button></p></form>
-${canManage ? html`<h2>Visibility</h2><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="visibility">
-<label>Visibility <select name="visibility">${['public', 'members', 'vip', 'private'].map((x) => html`<option value="${x}"${page.visibility === x ? raw(' selected') : ''}>${x === 'public' ? 'Everyone' : x === 'private' ? 'Only me' : VIS_LABEL[x]}</option>`)}</select></label>
+${canManage ? html`<h2 id="visibility">Who can read it</h2><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="visibility">
+<label>Who can read this page <select name="visibility">${audienceOptions(space, page.visibility, { keep: true })}</select></label>
+${narrowerNote(space)}
 <label class="wk-check"><input type="checkbox" name="noindex" value="1"${page.noindex ? raw(' checked') : ''}> Ask search engines not to index this page</label>
-<p class="wk-muted">The Share button above offers the same four choices for this one page, and can name specific people (“look at this before I publish it”).</p>
+<p class="wk-muted">The Share button above sets this too, and can name specific people (“look at this before I publish it”).</p>
 <p><button type="submit">Save</button></p></form>
 <h2>Delete</h2><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="delete"><label class="wk-check"><input type="checkbox" name="confirm" value="yes" required> Delete this page (its address answers 410 Gone; history is kept)</label><p><button type="submit">Delete page</button></p></form>` : ''}
 </section>`;
