@@ -117,7 +117,7 @@ function createSharing({ db, config, outbox, now = Date.now, fetchImpl = globalT
     const shares = createShares({
         db,
         network: { json: networkJson },
-        events: { publish: async (envelope) => await outbox.emit(envelope) },
+        events: { publish: async (envelope) => await outbox.enqueue(db, envelope) },
         notify,
         onAudienceChange,
         onOwnerChange,
