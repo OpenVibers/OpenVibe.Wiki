@@ -154,6 +154,19 @@ function createSharing({ db, config, outbox, now = Date.now, fetchImpl = globalT
             });
         },
         shareOf: async (id) => await db.maybe('SELECT * FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', [SERVICE, KIND, String(id)]),
+        /**
+         * What the Share sheet adds to a page's readers, for its settings page: the row's audience, how many named
+         * people still hold access (access.loadShares counts them whatever the audience) and whether a transfer is
+         * offered (its recipient reads it). null when the page has no row.
+         */
+        readersOf: async (id) => {
+            const key = [SERVICE, KIND, String(id)];
+            const row = await db.maybe('SELECT audience FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', key);
+            if (!row) return null;
+            const m = await db.maybe('SELECT count(*)::int AS n FROM share_members WHERE service = $1 AND kind = $2 AND resource_id = $3 AND (expires_at IS NULL OR expires_at > now())', key);
+            const tr = await db.maybe("SELECT count(*)::int AS n FROM share_transfers WHERE service = $1 AND kind = $2 AND resource_id = $3 AND state = 'pending' AND expires_at > now()", key);
+            return { audience: row.audience, members: Number(m && m.n) || 0, transfer: Number(tr && tr.n) > 0 };
+        },
         canView: async (viewer, id) => await shares.canView(sv(viewer), at(id)),
         canEdit: async (viewer, id) => await shares.canEdit(sv(viewer), at(id)),
         get: async (viewer, id) => await shares.get(sv(viewer), at(id)),

@@ -22,8 +22,9 @@ const attrJson = (v) => String(JSON.stringify(v)).replace(/&/g, '&amp;').replace
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 // One set of audience words for the wiki, its default for new pages and each page (plan 235, 12-22): the wiki said Public
 // where a page said Everyone, and a page's private said Only me although everyone with a role in the wiki reads it
-// (wiki/access.js canReadVisibility). Everyone is the Share sheet's word for the same audience.
-const VIS_LABEL = { public: 'Everyone (anyone, signed in or not)', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members)', private: 'Private (people with a role in this wiki)' };
+// (wiki/access.js canReadVisibility). Everyone is the Share sheet's word for the same audience. VIP also lets in everyone
+// with a role in the wiki (canReadVisibility), so its words say so.
+const VIS_LABEL = { public: 'Everyone (anyone, signed in or not)', members: 'Members (any signed-in OpenVibe account)', vip: 'VIP (the wiki owner\'s OpenVibe.VIP members and people with a role in this wiki)', private: 'Private (people with a role in this wiki)' };
 
 /**
  * Who can read a page, among what its wiki allows (UI note #647, Codex at 390 px, 12-12: a new page in a Private wiki
@@ -48,6 +49,44 @@ function audienceOptions(space, chosen, { keep = false } = {}) {
 function narrowerNote(space) {
     return VIS_RANK[space.visibility] > 0 ? html`<p class="wk-muted">This wiki is ${visWord(space.visibility).toLowerCase()}: a page can be narrower than its wiki, never wider.</p>` : '';
 }
+/**
+ * What a wiki's new pages get: its saved default, held to the wiki (a page is never read wider than its wiki, and
+ * service.js insertPage stores the default as it is, so a stale wider default reads as the wiki's own).
+ */
+function newPageAudience(space) {
+    const saved = VIS_RANK[space.default_visibility] == null ? 'public' : space.default_visibility;
+    const now = effectiveVisibility(space, { visibility: saved });
+    return { saved, now, held: now !== saved };
+}
+
+const STATE_WORD = { draft: 'a draft', scheduled: 'scheduled, not published yet', unpublished: 'withdrawn (unpublished)' };
+/**
+ * Who can read a page now, as wiki/access.js canReadPage and pages.js locate decide it (plan 235 review, 12-22): a
+ * page that is not published is read by the wiki's editors and owners only, whatever its setting; a published one by
+ * the stricter of page and wiki. The Share sheet adds readers on top (`shared` from sharing.readersOf): its owner,
+ * the people named on it, a transfer's recipient, and its address when it is shared by link or Everyone, which reaches
+ * past the setting only as locate allows (a withdrawn page keeps its row, so an Everyone page withdrawn in a public wiki
+ * still opens by its address). `shared` 'unknown': the sheet could not be read, and the page says so.
+ */
+function readersNow(space, page, shared) {
+    const published = page.state === 'published';
+    const policy = effectiveVisibility(space, page);
+    const base = published ? VIS_LABEL[policy] : 'Editors and owners of this wiki';
+    const also = [];
+    if (published && policy === 'public') return { base, also, unknown: false };
+    if (shared === 'unknown') return { base, also, unknown: true };
+    if (shared) {
+        also.push('its owner in the Share sheet');
+        if (shared.members) also.push(`${shared.members} ${shared.members === 1 ? 'person' : 'people'} named in it`);
+        if (shared.transfer && shared.audience === 'people') also.push('the person it is offered to');
+        if (shared.audience === 'public' || shared.audience === 'link') {
+            if (space.visibility === 'public') also.push(published ? 'anyone signed in, by its share link' : 'anyone with its address');
+            else if (!published || shared.audience === 'link') also.push('anyone with its address who can read this wiki');
+        }
+    }
+    return { base: !published && !also.length ? `${base} only` : base, also, unknown: false };
+}
+
 function pageVisibilityField(space, chosen) {
     return html`<label>Who can read it <select name="visibility">${audienceOptions(space, chosen)}</select></label>
 ${narrowerNote(space)}`;
@@ -677,7 +716,8 @@ function spaceSettingsPage({ space, roles, error = null, flash = null }) {
 <h2 id="new-pages">New pages</h2>
 <form method="post" action="/s/${e(space.slug)}/settings" class="wk-form"><input type="hidden" name="op" value="sharing">
 <label>Who can read a new page <select name="default_visibility">${audienceOptions(space, space.default_visibility)}</select></label>
-<p class="wk-muted">This is the starting choice for pages made from now on. Pages that exist keep who can read them, unless you tick the box below. To change one page, open it and choose Page settings, then Who can read it.</p>
+${(() => { const d = newPageAudience(space); return d.held ? html`<p class="wk-muted" data-default="held">Saved default: ${visWord(d.saved)}, wider than this wiki, so new pages get ${visWord(d.now)}. Saving this form stores ${visWord(d.now)}.</p>` : ''; })()}
+<p class="wk-muted">This is who reads a new page once it is published; until then only editors and owners do. It is the starting choice for pages made from now on. Pages that exist keep who can read them, unless you tick the box below. To change one page, open it and choose Page settings, then Who can read it.</p>
 <label class="wk-check"><input type="checkbox" name="apply" value="1"> Apply it to all existing pages in this wiki too</label>
 <p><button type="submit">Save the default</button></p></form>
 <h2>Roles</h2>
@@ -693,13 +733,17 @@ ${roles.map((r) => html`<tr><td data-label="Person"><code>${r.subject}</code></t
 </section>`;
 }
 
-function pageSettingsPage({ space, page, v, parents, error = null, flash = null, canManage, shareUrl = '' }) {
+function pageSettingsPage({ space, page, v, parents, error = null, flash = null, canManage, shareUrl = '', shared = null }) {
     const base = wpath(space, page);
+    const who = readersNow(space, page, shared);
+    const def = newPageAudience(space);
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: base }, { name: 'Settings' }])}
 <section><h1>Settings of ${page.title}</h1>${error ? notice('error', error) : ''}${flash ? notice('ok', flash) : ''}
 <p>State: <strong>${page.state}</strong>${page.published_revision ? html` · published revision ${String(page.published_revision)}` : ''}</p>
-<p>Who can read it now: <strong>${VIS_LABEL[effectiveVisibility(space, page)]}</strong>${canManage ? html` · <a href="#visibility">Change</a>` : ''}</p>
-<p class="wk-muted">New pages in this wiki start as ${visWord(space.default_visibility || 'public')}. That default changes this page only if an owner applies it to all pages in ${canManage ? html`<a href="/s/${e(space.slug)}/settings#new-pages">wiki settings</a>` : 'wiki settings'}.</p>
+<p data-readers="now">Who can read it now: <strong>${who.base}</strong>${who.also.length ? html`; also ${who.also.join(', ')}` : ''}${canManage ? html` · <a href="#visibility">Change</a>` : ''}</p>
+${who.unknown ? html`<p class="wk-muted" data-readers="unknown">Who it is shared with could not be checked just now: the Share button shows it.</p>` : ''}
+${page.state !== 'published' ? html`<p class="wk-muted">It is ${STATE_WORD[page.state] || page.state}. Once published: ${VIS_LABEL[effectiveVisibility(space, page)]}.</p>` : ''}
+<p class="wk-muted" data-default="${def.held ? 'held' : 'saved'}">New pages in this wiki are read, once published, by ${visWord(def.now)}${def.held ? html` (the saved default, ${visWord(def.saved)}, is wider than the wiki)` : ''}. That default changes this page only if an owner applies it to all pages in ${canManage ? html`<a href="/s/${e(space.slug)}/settings#new-pages">wiki settings</a>` : 'wiki settings'}.</p>
 <p class="wk-share">${raw(kit.share({ title: page.title, url: shareUrl, kind: 'page', id: page.id }))}</p>
 <h2>Publish</h2>
 <form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="publish">

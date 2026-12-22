@@ -644,9 +644,11 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
     }));
 
     async function renderPageSettings(req, res, space, page, status, extra = {}) {
-        const [view, list, parents] = await Promise.all([svc.view(space, page, req.actor, {}), svc.history(page, { limit: 1 }), parentsOf(space, req.actor)]);
+        // Who the Share sheet adds to the readers; 'unknown' when it could not be read (the page says so, never "nobody").
+        const readers = sharing ? sharing.readersOf(page.id).catch((err) => { log.warn('[Sharing] readers of a page:', err.message); return 'unknown'; }) : null;
+        const [view, list, parents, shared] = await Promise.all([svc.view(space, page, req.actor, {}), svc.history(page, { limit: 1 }), parentsOf(space, req.actor), readers]);
         const headNumber = list[0].number;
-        send(req, res, status, views.pageSettingsPage({ space, page, v: { ...view, headNumber }, parents, canManage: svc.access.canManage(space, req.actor), shareUrl: svc.pageUrl(space, page), ...extra }), { title: `Settings of ${page.title}`, robots: 'noindex, nofollow' });
+        send(req, res, status, views.pageSettingsPage({ space, page, v: { ...view, headNumber }, parents, canManage: svc.access.canManage(space, req.actor), shareUrl: svc.pageUrl(space, page), shared, ...extra }), { title: `Settings of ${page.title}`, robots: 'noindex, nofollow' });
     }
 
     router.post('/w/:space/:slug/settings', B('wiki.page.update'), form, wrap(async (req, res) => {
