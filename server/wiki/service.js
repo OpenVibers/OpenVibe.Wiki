@@ -563,8 +563,10 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         }
         const b = await before(page);
         await q.setPublished.run({ n: revisionNumber, title: rev.fields.title || page.title, t: now(), id: page.id });
-        // Publishing widens a draft to the visibility its author chose (the Share sheet keeps the column in step).
-        if (sharing) await sharing.syncAudience(page.id, page.visibility);
+        // Publishing widens a draft to the visibility its author chose (the Share sheet keeps the column in step). It only
+        // widens: a link or the people named in the Share sheet are sharing someone chose, and publishing (a new revision
+        // of a page shared by link, too) keeps them (plan 235 review, 12-22).
+        if (sharing) await sharing.syncAudience(page.id, page.visibility, { onlyWiden: true });
         return await sync(b, page.id, actor);
     }
 
@@ -1044,10 +1046,10 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
 
         /**
          * VISIBILITY-EVERYWHERE rules 1-2 for Wiki: the wiki's default audience for new pages, and
-         * "apply to all my existing pages". Only the space owner may set it. A published page moves
-         * through setPageVisibility (column, share row and search index together); a draft keeps its
-         * share row Only me and only its intended-publish column moves, so applying Everyone never
-         * makes an unpublished page readable by link.
+         * "apply to all my existing pages". Only the space owner may set it. Every page moves through
+         * setPageVisibility: a published page's column, share row and search index together; an
+         * unpublished page's intended-publish column, its share row closed only when the choice is
+         * narrower, so applying Everyone never makes an unpublished page readable by link.
          */
         async setSpaceDefault(spaceIdOrSlug, { defaultVisibility, apply = false } = {}, actor) {
             await roles(actor);
@@ -1059,14 +1061,21 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             if (apply) {
                 const pages = await db.prepare("SELECT id, state FROM wiki_pages WHERE space_id = ? AND state <> 'deleted' ORDER BY created_at").all(space.id);
                 for (const page of pages) {
-                    if (page.state === 'published') await svc.setPageVisibility(page.id, { visibility: next }, actor);
-                    else await db.prepare('UPDATE wiki_pages SET visibility = ?, updated_at = ? WHERE id = ?').run(next, now(), page.id);
+                    await svc.setPageVisibility(page.id, { visibility: next }, actor);
                     changed++;
                 }
             }
             return { visibility: next, changed };
         },
 
+        /**
+         * Who reads a page once it is published (the column), apart from who it is shared with now (the share row,
+         * the Share sheet's). Plan 235 review (12-22): a save that keeps the choice (the same choice, or only the
+         * search-engine box) never touches the share row, so a page shared by link or with named people stays so. A
+         * published page's new choice moves the row with it (who reads it now changes now). An unpublished page's
+         * choice is for its publication: it never opens the row now, and only closes an Everyone row when the choice
+         * is narrower (a withdrawn Everyone page set to Private stops opening by its address).
+         */
         async setPageVisibility(pageId, { visibility, noindex } = {}, actor) {
             await roles(actor);
             const page = await pageOrFail(pageId);
@@ -1077,7 +1086,9 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 const nextVisibility = checkVisibility(visibility, page.visibility, space);
                 await db.prepare('UPDATE wiki_pages SET visibility = ?, noindex = ?, updated_at = ? WHERE id = ?')
                     .run(nextVisibility, noindex == null ? page.noindex : (noindex ? 1 : 0), now(), page.id);
-                if (sharing) await sharing.syncAudience(page.id, nextVisibility);
+                if (sharing && nextVisibility !== page.visibility) {
+                    await sharing.syncAudience(page.id, nextVisibility, page.state === 'published' ? {} : { onlyNarrow: true });
+                }
                 const out = await sync(b, page.id, actor);
                 return { page: await q.pageById.get(page.id), ...out };
             });

@@ -144,28 +144,44 @@ function createSharing({ db, config, outbox, now = Date.now, fetchImpl = globalT
          * The service's own audience move (a create form, the editor's select, a publish). The caller
          * has already passed access.canWrite and owns the column and the Search sync; this only keeps
          * the share row in step. The SDK's owner check is for people using the sheet.
+         * onlyWiden (a publish): only a move to Everyone, so a link or a people list someone chose stays.
+         * onlyNarrow (an unpublished page's choice for its publication): only Everyone closed to private.
          */
-        syncAudience: async (id, audience) => {
+        syncAudience: async (id, audience, { onlyWiden = false, onlyNarrow = false } = {}) => {
             const next = TO_SDK[audience] || 'private';
+            if (onlyWiden && next !== 'public') return;
+            if (onlyNarrow && next !== 'private') return;
             await db.tx(async (t) => {
                 const row = await t.maybe('SELECT audience FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3 FOR UPDATE', [SERVICE, KIND, String(id)]);
                 if (!row || row.audience === next) return;
+                if (onlyNarrow && row.audience !== 'public') return;
                 await t.exec('UPDATE shares SET audience = $1, revision = revision + 1 WHERE service = $2 AND kind = $3 AND resource_id = $4', [next, SERVICE, KIND, String(id)]);
             });
         },
         shareOf: async (id) => await db.maybe('SELECT * FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', [SERVICE, KIND, String(id)]),
         /**
-         * What the Share sheet adds to a page's readers, for its settings page: the row's audience, how many named
-         * people still hold access (access.loadShares counts them whatever the audience) and whether a transfer is
-         * offered (its recipient reads it). null when the page has no row.
+         * What the Share sheet adds to a page's readers, for its settings page, read in one transaction with the page's
+         * own state and setting so the line describes one moment (plan 235 review, 12-22). The sheet's details are its
+         * owner's (openvibe-sdk/share shows them to the owner, and to staff only with an audit entry): to anyone else this
+         * says only that the page has a sheet ({ owner: false }), never its audience, its people or a transfer. For the
+         * owner: the row's audience, how many named people still hold access (access.loadShares counts them whatever the
+         * audience; expiry on the SDK's clock) and whether a transfer is offered (its recipient reads it). null: no row.
          */
-        readersOf: async (id) => {
+        readersOf: async (viewer, id) => {
             const key = [SERVICE, KIND, String(id)];
-            const row = await db.maybe('SELECT audience FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', key);
-            if (!row) return null;
-            const m = await db.maybe('SELECT count(*)::int AS n FROM share_members WHERE service = $1 AND kind = $2 AND resource_id = $3 AND (expires_at IS NULL OR expires_at > now())', key);
-            const tr = await db.maybe("SELECT count(*)::int AS n FROM share_transfers WHERE service = $1 AND kind = $2 AND resource_id = $3 AND state = 'pending' AND expires_at > now()", key);
-            return { audience: row.audience, members: Number(m && m.n) || 0, transfer: Number(tr && tr.n) > 0 };
+            const who = shareViewer(viewer);
+            return await db.tx(async (t) => {
+                const page = await t.maybe('SELECT state, visibility FROM wiki_pages WHERE id = $1', [String(id)]);
+                const row = await t.maybe('SELECT audience, owner_subject FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3', key);
+                if (!row) return null;
+                const o = typeof row.owner_subject === 'string' ? JSON.parse(row.owner_subject) : row.owner_subject;
+                const current = page ? { state: page.state, visibility: page.visibility } : null;
+                if (!who || !o || o.type !== who.subject.type || o.id !== who.subject.id) return { page: current, owner: false };
+                const at = new Date().toISOString(); // the SDK's own clock (createShares has no `now` here)
+                const m = await t.maybe('SELECT count(*)::int AS n FROM share_members WHERE service = $1 AND kind = $2 AND resource_id = $3 AND (expires_at IS NULL OR expires_at > $4)', [...key, at]);
+                const tr = await t.maybe("SELECT count(*)::int AS n FROM share_transfers WHERE service = $1 AND kind = $2 AND resource_id = $3 AND state = 'pending' AND expires_at > $4", [...key, at]);
+                return { page: current, owner: true, audience: row.audience, members: Number(m && m.n) || 0, transfer: Number(tr && tr.n) > 0 };
+            });
         },
         canView: async (viewer, id) => await shares.canView(sv(viewer), at(id)),
         canEdit: async (viewer, id) => await shares.canEdit(sv(viewer), at(id)),

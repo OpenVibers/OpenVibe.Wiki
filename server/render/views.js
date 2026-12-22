@@ -66,15 +66,18 @@ const STATE_WORD = { draft: 'a draft', scheduled: 'scheduled, not published yet'
  * the stricter of page and wiki. The Share sheet adds readers on top (`shared` from sharing.readersOf): its owner,
  * the people named on it, a transfer's recipient, and its address when it is shared by link or Everyone, which reaches
  * past the setting only as locate allows (a withdrawn page keeps its row, so an Everyone page withdrawn in a public wiki
- * still opens by its address). `shared` 'unknown': the sheet could not be read, and the page says so.
+ * still opens by its address). `shared` 'unknown': the sheet could not be read, and the page says so. The sheet's
+ * details are its owner's: to anyone else (`shared.owner` false) the line names none of them and says only that the
+ * owner can share it further (`hidden`). `shared.page`: the page's state and setting read with the sheet, in one moment.
  */
 function readersNow(space, page, shared) {
     const published = page.state === 'published';
     const policy = effectiveVisibility(space, page);
     const base = published ? VIS_LABEL[policy] : 'Editors and owners of this wiki';
     const also = [];
-    if (published && policy === 'public') return { base, also, unknown: false };
-    if (shared === 'unknown') return { base, also, unknown: true };
+    if (published && policy === 'public') return { base, also, unknown: false, hidden: false };
+    if (shared === 'unknown') return { base, also, unknown: true, hidden: false };
+    if (shared && shared.owner === false) return { base, also, unknown: false, hidden: true };
     if (shared) {
         also.push('its owner in the Share sheet');
         if (shared.members) also.push(`${shared.members} ${shared.members === 1 ? 'person' : 'people'} named in it`);
@@ -84,11 +87,16 @@ function readersNow(space, page, shared) {
             else if (!published || shared.audience === 'link') also.push('anyone with its address who can read this wiki');
         }
     }
-    return { base: !published && !also.length ? `${base} only` : base, also, unknown: false };
+    return { base: !published && !also.length ? `${base} only` : base, also, unknown: false, hidden: false };
 }
 
+/**
+ * A new page's audience is for its publication (plan 235 review, 12-22: a future control read as the current one): a
+ * new page is a draft, read by the wiki's editors and owners until it is published, whatever is chosen here.
+ */
 function pageVisibilityField(space, chosen) {
-    return html`<label>Who can read it <select name="visibility">${audienceOptions(space, chosen)}</select></label>
+    return html`<label>Who can read it once published <select name="visibility">${audienceOptions(space, chosen)}</select></label>
+<p class="wk-muted">A new page is a draft: until it is published, only editors and owners of this wiki read it.</p>
 ${narrowerNote(space)}`;
 }
 
@@ -715,10 +723,10 @@ function spaceSettingsPage({ space, roles, error = null, flash = null }) {
 <p><button type="submit" name="op" value="settings">Save settings</button></p></form>
 <h2 id="new-pages">New pages</h2>
 <form method="post" action="/s/${e(space.slug)}/settings" class="wk-form"><input type="hidden" name="op" value="sharing">
-<label>Who can read a new page <select name="default_visibility">${audienceOptions(space, space.default_visibility)}</select></label>
+<label>Who can read a new page once published <select name="default_visibility">${audienceOptions(space, space.default_visibility)}</select></label>
 ${(() => { const d = newPageAudience(space); return d.held ? html`<p class="wk-muted" data-default="held">Saved default: ${visWord(d.saved)}, wider than this wiki, so new pages get ${visWord(d.now)}. Saving this form stores ${visWord(d.now)}.</p>` : ''; })()}
 <p class="wk-muted">This is who reads a new page once it is published; until then only editors and owners do. It is the starting choice for pages made from now on. Pages that exist keep who can read them, unless you tick the box below. To change one page, open it and choose Page settings, then Who can read it.</p>
-<label class="wk-check"><input type="checkbox" name="apply" value="1"> Apply it to all existing pages in this wiki too</label>
+<label class="wk-check"><input type="checkbox" name="apply" value="1"> Apply it to all existing pages in this wiki too (a published page changes now, the others when they are published)</label>
 <p><button type="submit">Save the default</button></p></form>
 <h2>Roles</h2>
 <table class="wk-roles"><thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Since</th><th scope="col"><span class="wk-sr">Change</span></th></tr></thead><tbody>
@@ -733,18 +741,29 @@ ${roles.map((r) => html`<tr><td data-label="Person"><code>${r.subject}</code></t
 </section>`;
 }
 
-function pageSettingsPage({ space, page, v, parents, error = null, flash = null, canManage, shareUrl = '', shared = null }) {
+/**
+ * A page's settings keep three things apart (plan 235 review, 12-22): who reads it now (the baseline, data-readers
+ * "now"), the sharing that applies now (the Share button, published or not) and who reads it once published (the
+ * select, data-readers "published"; for a published page that is now). A scheduled page names when it publishes.
+ */
+function pageSettingsPage({ space, page: located, v, parents, error = null, flash = null, canManage, shareUrl = '', shared = null }) {
+    // The state and setting read with the sheet, in the same transaction, describe this page (sharing.readersOf).
+    const page = shared && typeof shared === 'object' && shared.page ? { ...located, ...shared.page } : located;
     const base = wpath(space, page);
     const who = readersNow(space, page, shared);
     const def = newPageAudience(space);
+    const published = page.state === 'published';
+    const publishAt = (v.jobs || []).filter((j) => j.action === 'publish' && j.status === 'pending')
+        .sort((a, b) => new Date(a.runAt).getTime() - new Date(b.runAt).getTime()).map((j) => j.runAt)[0];
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: pageCrumbTitle(space, page), url: base }, { name: 'Settings' }])}
 <section><h1>Settings of ${page.title}</h1>${error ? notice('error', error) : ''}${flash ? notice('ok', flash) : ''}
 <p>State: <strong>${page.state}</strong>${page.published_revision ? html` · published revision ${String(page.published_revision)}` : ''}</p>
-<p data-readers="now">Who can read it now: <strong>${who.base}</strong>${who.also.length ? html`; also ${who.also.join(', ')}` : ''}${canManage ? html` · <a href="#visibility">Change</a>` : ''}</p>
+<p data-readers="now">Who can read it now: <strong>${who.base}</strong>${who.also.length ? html`; also ${who.also.join(', ')}` : ''}${canManage && published ? html` · <a href="#visibility">Change</a>` : ''}</p>
 ${who.unknown ? html`<p class="wk-muted" data-readers="unknown">Who it is shared with could not be checked just now: the Share button shows it.</p>` : ''}
-${page.state !== 'published' ? html`<p class="wk-muted">It is ${STATE_WORD[page.state] || page.state}. Once published: ${VIS_LABEL[effectiveVisibility(space, page)]}.</p>` : ''}
+${who.hidden ? html`<p class="wk-muted" data-readers="owner-only">Its owner can also share it with people or by link; only they see with whom.</p>` : ''}
+${!published ? html`<p data-readers="published">It is ${STATE_WORD[page.state] || page.state}${publishAt ? html`, publishing ${t(publishAt)}` : ''}. Who can read it once published: <strong>${VIS_LABEL[effectiveVisibility(space, page)]}</strong>${canManage ? html` · <a href="#visibility">Change</a>` : ''}</p>` : ''}
 <p class="wk-muted" data-default="${def.held ? 'held' : 'saved'}">New pages in this wiki are read, once published, by ${visWord(def.now)}${def.held ? html` (the saved default, ${visWord(def.saved)}, is wider than the wiki)` : ''}. That default changes this page only if an owner applies it to all pages in ${canManage ? html`<a href="/s/${e(space.slug)}/settings#new-pages">wiki settings</a>` : 'wiki settings'}.</p>
-<p class="wk-share">${raw(kit.share({ title: page.title, url: shareUrl, kind: 'page', id: page.id }))}</p>
+<p class="wk-share" data-control="sharing">Share it now, published or not: ${raw(kit.share({ title: page.title, url: shareUrl, kind: 'page', id: page.id }))}</p>
 <h2>Publish</h2>
 <form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="publish">
 <label>Revision <input type="number" name="revision" min="1" value="${String(v.headNumber)}"></label>
@@ -769,11 +788,12 @@ ${v.attachments.length ? html`<ul>${v.attachments.map((a) => html`<li><code>${a.
 <label>Alt text <input type="text" name="alt" maxlength="1000"></label>
 <label>Caption <input type="text" name="caption" maxlength="2000"></label>
 <p><button type="submit">Attach</button> <button type="submit" name="op" value="verify" formnovalidate>Check attachments against Media</button></p></form>
-${canManage ? html`<h2 id="visibility">Who can read it</h2><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="visibility">
-<label>Who can read this page <select name="visibility">${audienceOptions(space, page.visibility, { keep: true })}</select></label>
+${canManage ? html`<h2 id="visibility">${published ? 'Who can read it' : 'Who can read it once published'}</h2><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="visibility">
+<label>${published ? 'Who can read this page (it is published: this applies now)' : 'Who can read it once published'} <select name="visibility">${audienceOptions(space, page.visibility, { keep: true })}</select></label>
 ${narrowerNote(space)}
 <label class="wk-check"><input type="checkbox" name="noindex" value="1"${page.noindex ? raw(' checked') : ''}> Ask search engines not to index this page</label>
-<p class="wk-muted">The Share button above sets this too, and can name specific people (“look at this before I publish it”).</p>
+${published ? html`<p class="wk-muted">The Share button above changes this too, and can name specific people. Saving the same choice keeps who it is shared with.</p>`
+        : html`<p class="wk-muted" data-control="publication">This applies when it is published; it opens nothing now. A narrower choice also ends sharing it with Everyone at once. To share it before then, use the Share button above (“look at this before I publish it”).</p>`}
 <p><button type="submit">Save</button></p></form>
 <h2>Delete</h2><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="delete"><label class="wk-check"><input type="checkbox" name="confirm" value="yes" required> Delete this page (its address answers 410 Gone; history is kept)</label><p><button type="submit">Delete page</button></p></form>` : ''}
 </section>`;

@@ -5,6 +5,10 @@
 // Review of 0bd5b2d (12-22): "who reads it now" must be who really does. A draft or a withdrawn page set to Everyone is
 // read by the wiki's editors and owners only; VIP lets in role holders; the Share sheet adds its owner, named people and
 // a link; and a stricter wiki holds a stale wider default for new pages. Each word is checked against the app's reads.
+// Review of b3995466 (12-22): a save that keeps the choice (or only the search-engine box) reset the Share sheet's link or
+// people list, and an unpublished page's choice opened it now (unchanged-save); the sheet's details showed to every
+// editor, not only to its owner; the page's controls for publication read as if they changed who reads it now
+// (current-versus-future).
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -58,8 +62,8 @@ const EDITORS = 'Editors and owners of this wiki only';
         assert.strictEqual(nowLine(pageSettings({}, { state: 'draft', published_revision: null })), EDITORS, 'a draft set to Everyone is not read by everyone');
         assert.strictEqual(nowLine(pageSettings({}, { state: 'scheduled', published_revision: null })), EDITORS);
         assert.strictEqual(nowLine(pageSettings({}, { state: 'unpublished' })), EDITORS, 'a withdrawn page with no open share row: editors and owners');
-        assert.ok(pageSettings({}, { state: 'unpublished' }).includes('It is withdrawn (unpublished). Once published: Everyone'));
-        assert.ok(pageSettings({}, { state: 'draft' }).includes('It is a draft. Once published: Everyone'));
+        assert.ok(pageSettings({}, { state: 'unpublished' }).includes(`It is withdrawn (unpublished). Who can read it once published: <strong>${EVERYONE}</strong>`));
+        assert.ok(pageSettings({}, { state: 'draft' }).includes(`It is a draft. Who can read it once published: <strong>${EVERYONE}</strong>`));
         assert.strictEqual(nowLine(pageSettings({}, {})), EVERYONE, 'a published Everyone page');
     });
 
@@ -120,6 +124,47 @@ const EDITORS = 'Editors and owners of this wiki only';
         assert.ok(nowLine(html) === EVERYONE && !html.includes('#visibility') && !html.includes('#new-pages'));
     });
 
+    await check('current-versus-future: a draft\'s and a scheduled page\'s control is for publication, apart from who reads it now and sharing', async () => {
+        const futureLine = (html) => { const m = /<p data-readers="published">([\s\S]*?)<\/p>/.exec(html); return m ? m[1].replace(/<time[^>]*>[^<]*<\/time>/g, 'TIME').replace(/<[^>]+>/g, '') : null; };
+        for (const state of ['draft', 'scheduled', 'unpublished']) {
+            const html = pageSettings({}, { state, published_revision: null });
+            assert.ok(!/<p data-readers="now">[^\n]*#visibility/.test(html), `${state}: the line for now does not link the publication control`);
+            assert.strictEqual(futureLine(html), `It is ${{ draft: 'a draft', scheduled: 'scheduled, not published yet', unpublished: 'withdrawn (unpublished)' }[state]}. Who can read it once published: ${EVERYONE} · Change`);
+            assert.ok(html.includes('<h2 id="visibility">Who can read it once published</h2>') && html.includes('<label>Who can read it once published <select name="visibility">'), `${state}: the control says once published`);
+            assert.ok(html.includes('data-control="publication"') && /This applies when it is published; it opens nothing now\./.test(html));
+            assert.ok(html.includes('<p class="wk-share" data-control="sharing">Share it now, published or not: '), `${state}: sharing is labelled as now`);
+            assert.ok(!/The Share button above sets this too/.test(html), 'the sheet and the publication choice are not called the same thing');
+        }
+        // A scheduled page says when it publishes.
+        const runAt = '2027-01-05T09:00:00.000Z';
+        const sched = String(views.pageSettingsPage({ space: spaceOf({}), page: { id: 'pg_1', slug: 'bread', title: 'Bread', state: 'scheduled', published_revision: null, visibility: 'members', noindex: 0 },
+            v: { headNumber: 2, jobs: [{ action: 'publish', revision: 2, runAt, status: 'pending' }], attachments: [] }, parents: [], canManage: true, shareUrl: '' }));
+        assert.strictEqual(futureLine(sched), `It is scheduled, not published yet, publishing TIME. Who can read it once published: ${MEMBERS} · Change`);
+        assert.strictEqual(nowLine(sched), EDITORS, 'scheduled: the baseline is who reads it now');
+        // Published: the control applies now and the line for now links it; there is no once-published line.
+        const pub = pageSettings({}, {});
+        assert.strictEqual(futureLine(pub), null);
+        assert.ok(pub.includes('<p data-readers="now">Who can read it now: <strong>') && /<p data-readers="now">[^\n]*<a href="#visibility">Change<\/a>/.test(pub));
+        assert.ok(pub.includes('<label>Who can read this page (it is published: this applies now) <select name="visibility">'));
+        assert.ok(!pub.includes('data-control="publication"'));
+        // The new-page form and the wiki's default are for publication too.
+        const form = String(views.editPage({ space: spaceOf({}), values: { title: '' } }));
+        assert.ok(form.includes('<label>Who can read it once published <select name="visibility">') && /A new page is a draft: until it is published, only editors and owners of this wiki read it\./.test(form));
+        const ws = wikiSettings({});
+        assert.ok(ws.includes('<label>Who can read a new page once published <select name="default_visibility">'));
+        assert.ok(ws.includes('Apply it to all existing pages in this wiki too (a published page changes now, the others when they are published)'));
+    });
+
+    await check('the Share sheet\'s details are its owner\'s: anyone else sees none of them; the line uses the state read with the sheet', async () => {
+        const html = pageSettings({ visibility: 'private' }, {}, true, { shared: { page: { state: 'published', visibility: 'private' }, owner: false } });
+        assert.strictEqual(nowLine(html), PRIVATE, 'no owner, people, transfer or link for a non-owner');
+        assert.ok(html.includes('data-readers="owner-only"') && /Its owner can also share it with people or by link; only they see with whom\./.test(html));
+        assert.ok(!pageSettings({ visibility: 'private' }, {}, true, { shared: { owner: true, audience: 'people', members: 1 } }).includes('data-readers="owner-only"'));
+        // The located page said draft; the sheet's transaction says published: the page describes that one moment.
+        const moved = pageSettings({}, { state: 'draft', published_revision: null }, true, { shared: { page: { state: 'published', visibility: 'members' }, owner: true, audience: 'private', members: 0 } });
+        assert.strictEqual(nowLine(moved), `${MEMBERS}; also its owner in the Share sheet`);
+    });
+
     // The running app: each page's line against who the app really lets in.
     const people = new Map();
     const fetchImpl = async (url, o = {}) => {
@@ -167,7 +212,7 @@ const EDITORS = 'Editors and owners of this wiki only';
             const w = await settingsLine(url);
             // Withdrawing keeps the Everyone share row, and locate opens such a page by its address: the line says so.
             assert.strictEqual(w.line, 'Editors and owners of this wiki; also its owner in the Share sheet, anyone with its address', 'withdrawn: what the app does');
-            assert.ok(w.text.includes('It is withdrawn (unpublished). Once published: Everyone'));
+            assert.ok(w.text.includes(`It is withdrawn (unpublished). Who can read it once published: <strong>${EVERYONE}</strong>`));
             assert.deepStrictEqual(await readers(url), [200, 200, 200, 200, 200]);
         });
 
@@ -203,6 +248,62 @@ const EDITORS = 'Editors and owners of this wiki only';
             assert.strictEqual(bad.status, 422, bad.text.slice(0, 200));
             assert.strictEqual(nowLine(bad.text), want);
             assert.deepStrictEqual(await readers(url), [404, 404, 200, 200, 200]);
+
+            // The details are the sheet owner's: ed, an editor of the wiki, sees none of them.
+            const asEd = await H.req(h, 'GET', `${url}/settings`, as(ed));
+            assert.strictEqual(asEd.status, 200, asEd.text.slice(0, 200));
+            assert.strictEqual(nowLine(asEd.text), PRIVATE, 'no "1 person named in it" for someone the sheet is not shown to');
+            assert.ok(asEd.text.includes('data-readers="owner-only"'));
+            const own = await h.sharing.readersOf({ kind: 'user', subject: alice.subject }, p.id);
+            const other = await h.sharing.readersOf({ kind: 'user', subject: ed.subject }, p.id);
+            assert.deepStrictEqual(own, { page: { state: 'published', visibility: 'private' }, owner: true, audience: 'people', members: 1, transfer: false });
+            assert.deepStrictEqual(other, { page: { state: 'published', visibility: 'private' }, owner: false });
+        });
+
+        await check('unchanged-save: the same choice, the search-engine box or a new revision keeps a link; an unpublished page\'s choice opens nothing now', async () => {
+            const row = async (id) => await h.db.prepare('SELECT audience, revision FROM shares WHERE service = ? AND kind = ? AND resource_id = ?').get('wiki', 'page', id);
+            const p = await make('open', 'Shared by link', { visibility: 'private' });
+            assert.strictEqual((await api('POST', `/pages/${p.id}/publish`)).status, 200);
+            const put = await H.req(h, 'PUT', `/api/v1/page/${p.id}/share`, { token: tok(alice), headers: { 'x-requested-with': 'ov-share' }, body: { audience: 'link' } });
+            assert.strictEqual(put.status, 200, put.text);
+            const url = `/w/open/${p.slug}`;
+            const shared = await row(p.id);
+            assert.strictEqual(shared.audience, 'link');
+            assert.deepStrictEqual(await readers(url), [404, 200, 200, 200, 200], 'anyone signed in reads it by link');
+            // The same choice in the form, then only the search-engine box (form and API), then a new published revision.
+            const same = await H.req(h, 'POST', `${url}/settings`, { token: tok(alice), form: { op: 'visibility', visibility: 'private' } });
+            assert.strictEqual(same.status, 303, same.text.slice(0, 200));
+            assert.deepStrictEqual(await row(p.id), shared, 'an unchanged save keeps the link');
+            const box = await H.req(h, 'POST', `${url}/settings`, { token: tok(alice), form: { op: 'visibility', visibility: 'private', noindex: '1' } });
+            assert.strictEqual(box.status, 303, box.text.slice(0, 200));
+            assert.strictEqual((await api('PATCH', `/pages/${p.id}`, { noindex: false })).status, 200);
+            assert.deepStrictEqual(await row(p.id), shared, 'a search-engine-only save keeps the link');
+            const ed2 = await api('POST', `/pages/${p.id}/revisions`, { expected_revision: 1, body: `${H.LONG}\n\nA second revision.` });
+            assert.ok(ed2.status === 200 || ed2.status === 201, ed2.text);
+            assert.strictEqual((await api('POST', `/pages/${p.id}/publish`, { revision: 2 })).status, 200);
+            assert.strictEqual((await row(p.id)).audience, 'link', 'publishing a new revision keeps the link');
+            assert.deepStrictEqual(await readers(url), [404, 200, 200, 200, 200]);
+            // A real change of a published page's choice moves the sharing now.
+            assert.strictEqual((await H.req(h, 'POST', `${url}/settings`, { token: tok(alice), form: { op: 'visibility', visibility: 'members' } })).status, 303);
+            assert.strictEqual((await row(p.id)).audience, 'private', 'a changed choice of a published page applies now');
+
+            // A draft set to Everyone for its publication is not opened now; publishing opens it.
+            const d = await make('open', 'Draft for later', { visibility: 'private' });
+            const durl = `/w/open/${d.slug}`;
+            assert.strictEqual((await H.req(h, 'POST', `${durl}/settings`, { token: tok(alice), form: { op: 'visibility', visibility: 'public' } })).status, 303);
+            assert.strictEqual((await h.db.prepare('SELECT visibility FROM wiki_pages WHERE id = ?').get(d.id)).visibility, 'public', 'the choice for publication is stored');
+            assert.strictEqual((await row(d.id)).audience, 'private', 'the draft stays Only me');
+            assert.deepStrictEqual(await readers(durl), [404, 404, 404, 200, 404], 'nobody new reads the draft');
+            assert.strictEqual((await settingsLine(durl)).line, 'Editors and owners of this wiki; also its owner in the Share sheet');
+            assert.strictEqual((await api('POST', `/pages/${d.id}/publish`)).status, 200);
+            assert.strictEqual((await row(d.id)).audience, 'public');
+            assert.deepStrictEqual(await readers(durl), [200, 200, 200, 200, 200], 'published: everyone');
+            // Withdrawn, its Everyone row still opens it by address; a narrower choice for publication closes that now.
+            assert.strictEqual((await api('POST', `/pages/${d.id}/unpublish`)).status, 200);
+            assert.deepStrictEqual(await readers(durl), [200, 200, 200, 200, 200]);
+            assert.strictEqual((await H.req(h, 'POST', `${durl}/settings`, { token: tok(alice), form: { op: 'visibility', visibility: 'private' } })).status, 303);
+            assert.strictEqual((await row(d.id)).audience, 'private');
+            assert.deepStrictEqual(await readers(durl), [404, 404, 404, 200, 404], 'a narrower choice ends sharing with Everyone at once');
         });
     } finally {
         await h.stop();
