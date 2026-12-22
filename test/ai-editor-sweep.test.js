@@ -132,28 +132,38 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         // A review whose run failed for its page (12-15: output.invalid once, then idempotency.conflict 26 times, its key
         // reused with a new input) never holds the others and is never asked again under its own key: an hour later with
         // a new key, then recorded as rejected for a person after three tries.
-        const timed = createAiEditor({ svc: h.svc, platform, log: H.quiet, fetchImpl, now: () => clock });
+        const restart = () => createAiEditor({ svc: h.svc, platform, log: H.quiet, fetchImpl });
         const waiting = await h.svc.aiEditorQueue({ limit: 100 });
         assert.ok(waiting.length >= 2, `pages to review (${waiting.length})`);
         const stuck = waiting[0].page.id;
         failFor.set(stuck, 'output.invalid');
         const keysFor = (from) => calls.slice(from).map((c) => c.opts.idempotencyKey);
         let from = calls.length;
-        assert.strictEqual(await timed.sweep({ limit: 2 }), 1, 'the next page is reviewed in the same tick');
+        assert.strictEqual(await restart().sweep({ limit: 2 }), 1, 'the next page is reviewed in the same tick');
         assert.strictEqual(keysFor(from).length, 2);
         assert.ok(!/:r\d+$/.test(keysFor(from)[0]) && keysFor(from)[0].includes(`:${stuck}:`));
         from = calls.length;
-        await timed.sweep({ limit: 2 });
+        await restart().sweep({ limit: 2 });
         assert.ok(!keysFor(from).some((k) => k.includes(`:${stuck}:`)), 'not again within the hour');
         clock += 61 * 60 * 1000;
+        // A crashed worker cannot block a page forever, or overwrite its replacement.
+        const rev = waiting[0].page.published_revision;
+        const dueAgain = (await h.svc.aiEditorQueue({ limit: 100 })).find((x) => x.page.id === stuck);
+        const take = (id) => h.svc.claimAiEditorReview(stuck, rev, dueAgain.previousClaim, id);
+        assert.strictEqual((await take('crashed')).failures, 1);
+        assert.ok(!await take('overlap'));
+        assert.ok(!(await h.svc.aiEditorQueue({ limit: 100 })).some((x) => x.page.id === stuck));
+        clock += 6 * 60_000;
         failFor.set(stuck, 'idempotency.conflict');
         from = calls.length;
-        await timed.sweep({ limit: 2 });
+        await restart().sweep({ limit: 2 });
         assert.ok(keysFor(from).some((k) => k.includes(`:${stuck}:`) && /:r1$/.test(k)), 'an hour later, a new key');
         clock += 61 * 60 * 1000;
         from = calls.length;
-        await timed.sweep({ limit: 2 });
+        await restart().sweep({ limit: 2 });
         assert.ok(keysFor(from).some((k) => k.includes(`:${stuck}:`) && /:r2$/.test(k)), 'the third try');
+        assert.strictEqual(await h.svc.recordAiEditorReview(stuck, rev, { claimId: 'crashed', decision: 'approved' }), null);
+        assert.ok(!await take('stale-queue'));
         const last = (await h.stores.reviews.history(stuck))[0];
         assert.deepStrictEqual([last.reviewer, last.decision], ['svc:wiki.ai-editor', 'rejected']);
         assert.match(String(last.note || last.comment || JSON.stringify(last)), /could not finish a review of this page \(3 tries\)/);
