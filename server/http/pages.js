@@ -35,6 +35,7 @@ const seo = require('openvibe-publishing/seo');
 const ssr = require('openvibe-publishing/ssr');
 const { renderPage, AI_SUMMARY, asset } = require('../render/layout');
 const views = require('../render/views');
+const { createTermsLinker } = require('../terms-linker');
 const blockRender = require('../render/blocks');
 const { foldBlock } = require('../render/short');
 const frame = require('openvibe-shared/frame');
@@ -43,11 +44,15 @@ const content = require('../wiki/content');
 const { actorMiddleware, resolveCitations, resolveBundleCitations, citationsFromForm } = require('./common');
 const importer = require('../wiki/import');
 const { createFrameGroups } = require('./frame-groups');
+const { createTermsClient } = require('../wiki/terms');
+const sharedSeo = require('openvibe-shared/seo');
 
 // What the home says in search results and share cards (≤ 160 characters).
-const HOME_DESCRIPTION = 'Read the OpenVibe wiki or start your own: every page keeps its full revision history, lists the sources behind it and has a discussion thread.';
+const HOME_DESCRIPTION = AI_SUMMARY;
 
 function createPages({ svc, viewers, platform, config, log = console, limits, vibes = null, sharing = null, names = null, frameGroups = createFrameGroups({ url: config.frameUrl }), pageViews = null }) {
+    // The registry of terms every published article links through (server/terms-linker.js).
+    const termsLinker = createTermsLinker({ baseUrl: config.termsUrl || config.networkUrl });
     const router = express.Router();
     const form = express.urlencoded({ extended: false, limit: '600kb' });
     router.use(actorMiddleware(viewers, { services: false }));
@@ -222,6 +227,14 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
 
     router.get('/updates', (req, res) => send(req, res, 200, frame.updatesBody({ service: 'wiki', siteName: 'OpenVibe.Wiki' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`, { title: 'What shipped on OpenVibe.Wiki', robots: 'index, follow', cache: 'public', path: '/updates' }));
     router.get('/recent', wrap(async (req, res) => send(req, res, 200, views.recentPage({ items: await svc.recentChanges(100) }), { title: 'Recent changes', robots: 'noindex, follow', cache: 'public', active: 'recent' })));
+    const termsClient = createTermsClient({ networkUrl: config.networkUrl });
+    router.get('/glossary', wrap(async (req, res) => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch { return errorPage(req, res, 503, 'Glossary unavailable', 'The network term registry could not be read just now. Please try again in a few minutes.'); }
+        const jsonLd = [sharedSeo.jsonLd.itemList('OpenVibe glossary', data.terms.slice(0, 50).map((term) => ({ name: term.label, url: term.url })), { url: `${config.baseUrl}/glossary` })];
+        return send(req, res, 200, views.glossaryPage(data), { title: 'Glossary', robots: 'index, follow', cache: 'public', path: '/glossary', jsonLd });
+    }));
     router.get('/search', wrap(async (req, res) => {
         const query = String(req.query.q || '').slice(0, 200);
         send(req, res, 200, views.searchPage({ query, results: query ? await svc.search(query, req.actor) : [] }), { title: query ? `Search: ${query}` : 'Search', robots: 'noindex, follow', query, active: 'search' });
@@ -467,6 +480,11 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
                 : null,
         ]);
         const url = svc.pageUrl(space, page);
+        // Registry terms link in the published body of a page the public can see, and nowhere else:
+        // a page in a restricted space, a restricted page and a page somebody was given access to
+        // read exactly as they were written, for the person who may read them. The registry names
+        // are not published by rewording a page the public cannot see.
+        const articleHtml = (open && v.isPublishedRevision) ? await termsLinker.linkArticleBody(bodyHtml, { self: url }) : bodyHtml;
         const crumbsLd = [{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }, { name: v.revision.fields.title, url }];
         // The gate decides robots for the published revision; any other revision is noindex.
         const decision = v.isPublishedRevision ? v.decision : { ...v.decision, indexable: false, robots: 'noindex, nofollow', canonical: url };
@@ -481,7 +499,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         ].filter(Boolean) : null;
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
         if (open && v.isPublishedRevision && pageViews && typeof pageViews.noteBotView === 'function') pageViews.noteBotView(req, page);
-        send(req, res, 200, views.articlePage(v, { html: bodyHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv }), {
+        send(req, res, 200, views.articlePage(v, { html: articleHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv }), {
             decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewScripts: !!pv,
             ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
             searchItems: await searchItemsFor(space, page, req.actor),

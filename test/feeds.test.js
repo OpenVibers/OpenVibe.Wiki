@@ -36,7 +36,7 @@ function atom(text) {
     const one = (tag, src = head) => { const m = src.match(new RegExp(`<${tag}>([^<]*)</${tag}>`)); return m ? m[1] : null; };
     return {
         root: /<feed xmlns="http:\/\/www\.w3\.org\/2005\/Atom"/.test(text),
-        id: one('id'), title: one('title'), updated: one('updated'),
+        id: one('id'), title: one('title'), updated: one('updated'), subtitle: one('subtitle'),
         self: (head.match(/<link rel="self"(?: type="application\/atom\+xml")? href="([^"]+)"\/>/) || [])[1] || null,
         entries: [...text.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((m) => ({ id: one('id', m[1]), updated: one('updated', m[1]), href: (m[1].match(/href="([^"]+)"/) || [])[1] })),
     };
@@ -56,6 +56,7 @@ function atom(text) {
         assert.ok(f.root, 'root <feed> in the Atom namespace');
         assert.strictEqual(f.id, 'http://wiki.test/recent');
         assert.strictEqual(f.title, 'OpenVibe.Wiki: recent changes');
+        assert.strictEqual(f.subtitle, 'Public wiki pages by the time their current revision was published.', 'atom feed description stays pinned');
         assert.strictEqual(f.self, 'http://wiki.test/feed.atom');
         assert.strictEqual(f.updated, '1970-01-01T00:00:00.000Z', 'no public space: the epoch, never "now"');
         assert.deepStrictEqual(f.entries, []);
@@ -67,6 +68,7 @@ function atom(text) {
         assertWellFormed(rss0.text);
         assert.match(rss0.text, /<rss version="2\.0"/);
         assert.match(rss0.text, /<channel><title>OpenVibe\.Wiki: recent changes<\/title><link>http:\/\/wiki\.test\/recent<\/link><description>/);
+        assert.ok(rss0.text.includes('<description>Public wiki pages by the time their current revision was published.</description>'), 'rss feed description stays pinned');
         assert.match(rss0.text, /<lastBuildDate>Thu, 01 Jan 1970 00:00:00 GMT<\/lastBuildDate>/);
         assert.ok(!rss0.text.includes('<item>'));
         const again = await H.req(h, 'GET', '/feed.xml', { headers: { 'if-none-match': rss0.headers.get('etag') } });
