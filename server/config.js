@@ -59,6 +59,10 @@ function load(env = process.env) {
             scope: 'profile theme',
         },
         cookies: { secure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : isProduction },
+        // Request analytics (openvibe-sdk analytics.forService, server/app.js): off unless ANALYTICS_INGEST_URL is set, with a
+        // 32-byte ANALYTICS_VISITOR_KEY and the client secret; never on in a restore drill (WIKI_DRILL=1).
+        analytics: { ingestUrl: env.ANALYTICS_INGEST_URL || '', visitorKey: env.ANALYTICS_VISITOR_KEY || '' },
+        drill: /^(1|true|yes|on)$/i.test(String(env.WIKI_DRILL || '').trim()),
 
         // Other services (all optional: each integration degrades to an explicit failure state).
         eventsUrl: trim(env.EVENTS_URL || ''),
