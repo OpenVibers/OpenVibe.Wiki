@@ -30,7 +30,7 @@ const { createNetworkSender, startSubscriptions } = require('openvibe-sdk/accoun
  * test handed in its own database (start's `givenDb`), which stays open. `exit` and `signals` are injectable
  * so a test can watch the stop and no test process installs signal handlers.
  */
-function createLifecycle({ server, db, valkey = null, platform, timers = [], telemetry = null, retention = null, closeDb = true, exit, signals, log, extra = [] } = {}) {
+function createLifecycle({ server, db, valkey = null, platform, timers = [], telemetry = null, retention = null, traffic = null, closeDb = true, exit, signals, log, extra = [] } = {}) {
     return gracefulStop({
         name: 'Wiki', server, log, drainMs: 8000, deadlineMs: 10000, deadlineExitCode: 0, exit, signals,
         stop: [
@@ -42,6 +42,8 @@ function createLifecycle({ server, db, valkey = null, platform, timers = [], tel
             async () => { if (retention) await retention.stop(); if (telemetry) await telemetry.stop(); },
             () => { if (closeDb) return db.close(); },
             () => { if (valkey) return valkey.close(); },
+            // Last: the requests drained above are counted too (forService bounds it to 1 s).
+            () => traffic?.stop(),
         ],
     });
 }
@@ -152,7 +154,7 @@ async function start({ config, db: givenDb = null, now = () => Date.now(), fetch
         });
     }
 
-    const lifecycle = createLifecycle({ server, db, telemetry, retention, valkey, platform, timers, closeDb: !givenDb, signals, exit, log, extra: [() => { if (subscriptions) subscriptions.stop(); }, () => vibes.stopWorker()] });
+    const lifecycle = createLifecycle({ server, db, telemetry, retention, traffic: app.locals.traffic, valkey, platform, timers, closeDb: !givenDb, signals, exit, log, extra: [() => { if (subscriptions) subscriptions.stop(); }, () => vibes.stopWorker()] });
 
     async function stop() {
         return lifecycle.stop('stop');

@@ -409,6 +409,9 @@ references and the gaps that remain: [docs/threat-review.md](docs/threat-review.
   the reader may not see are withheld. User text is escaped everywhere.
 - **Egress.** Wiki calls only its configured Network, Events, Community, Sources, Media and VIP hosts;
   it never fetches a URL a user chose.
+- **Request analytics.** Off by default. With `ANALYTICS_INGEST_URL` (Network's ingest), a 32-byte
+  `ANALYTICS_VISITOR_KEY` and `OV_OAUTH_CLIENT_SECRET`, `openvibe-sdk`'s `analytics.forService` counts
+  requests (route template, status, a daily-rotating visitor hash, never an address); never in a drill (`WIKI_DRILL=1`).
 - **Secrets.** `OV_OAUTH_CLIENT_SECRET` lives in `/etc/openvibe/wiki.env` (0600). nginx answers
   `/metrics` with 404 and caps import bodies.
 
