@@ -3,19 +3,21 @@
  * Wiki's secrets never leave in a response or an event (roadmap WS-R task 5, the internal-secret
  * class). The Wiki boots with a sentinel as its Network OAuth client secret and as the service token
  * it presents to Community, Sources, Media, VIP and Events; every outbound call it makes carries the
- * token (the stub records them). Then every route the booted app has (listed from Express's router
- * stack, test/security-crawl.js, and the routes that walk cannot see - the mounted Share API, the agent
- * discovery documents and the Markdown twins, written by hand) is requested as anonymous, a user, the owner of a space and
- * Network staff, with real and nonsense ids, plus the probes (/api/health, /api/ready), unknown
- * paths, every write route with a broken body, and the sign-in callback with a forged code (it
- * posts the client secret to Network: the error it answers with must not echo it). No body or
- * header may contain either sentinel, nor may any event in the outbox.
+ * token (the stub records them). Then the shared route walker (openvibe-sdk/testing crawlRoutes) asks
+ * every route of the booted app (plus the ones it cannot see - the Share API, the agent documents and
+ * the Markdown twins - and a few addresses nothing lives at, test/security-walk.js) as anonymous, a
+ * user, the owner of a space and Network staff, with real and nonsense ids, once bare and once with a
+ * query (the sign-in callback gets a forged code: it posts the client secret to Network, and the error
+ * it answers with must not echo it), and every write route with a broken body and with one that makes
+ * the Wiki call another service. No body or header may carry either sentinel, nor may any event in the
+ * outbox.
  *
  *   node test/security-secrets.test.js
  */
 const assert = require('assert');
 const H = require('./helpers');
-const { getPaths, crawl, crawlWrites } = require('./security-crawl');
+const { crawlRoutes } = require('openvibe-sdk/testing');
+const { walkable } = require('./security-walk');
 
 const SECRETS = {
     OV_OAUTH_CLIENT_SECRET: 'sentinel-not-a-secret-wiki-oauth-client',
@@ -42,49 +44,49 @@ const SECRETS = {
         const cite = [{ url: 'https://example.org/a', retrievedAt: '2026-09-20T00:00:00Z' }];
         const page = (await h.svc.createPage(space.id, { title: 'Open page', body: H.LONG, citations: cite }, owner)).page;
         await h.svc.publish(page.id, {}, owner);
-        const people = {
+        // The writes get a wiki of their own: a write the walk makes (a delete, a move) leaves the page the
+        // reads are asked about as it was.
+        const scratch = await h.svc.createSpace({ name: 'Scratch', slug: 'scratch' }, owner);
+        const scratchPage = (await h.svc.createPage(scratch.id, { title: 'Scratch page', body: H.LONG, citations: cite }, owner)).page;
+        await h.svc.publish(scratchPage.id, {}, owner);
+        const as = (subject, username, role = 'user') => { const token = H.userToken({ subject, username, role }); return { token, cookie: H.cookieFor(token) }; };
+        const identities = {
             anonymous: null,
-            user: H.userToken({ subject: H.subject(), username: 'someone' }),
-            owner: H.userToken({ subject: owner.subject, username: 'owner' }),
-            staff: H.userToken({ subject: H.subject(), username: 'staffer', role: 'admin' }),
+            user: as(H.subject(), 'someone'),
+            owner: as(owner.subject, 'owner'),
+            staff: as(H.subject(), 'staffer', 'admin'),
+        };
+        const nonsense = ['-1', 'pg_00000000000000000000000000', "'\"<x>", 'x'.repeat(300)];
+        const params = (name, route) => {
+            if (!['GET', 'HEAD', 'OPTIONS'].includes(route.method)) return name === 'space' ? 'scratch' : name === 'slug' ? 'scratch-page' : scratchPage.id;
+            if (name === 'format') return ['atom', 'json', ...nonsense];
+            return name === 'space' ? ['notes', ...nonsense] : name === 'slug' ? ['open-page', ...nonsense] : [page.id, 1, ...nonsense];
+        };
+        // A broken body as the two who own nothing, a well-formed one (it makes the Wiki call Media, Sources and
+        // Community) as the owner and staff, who get past the checks.
+        const WELL_FORMED = JSON.stringify({ title: 'x', body: H.LONG, media_id: 'med_x', citations: cite, decision: 'approve', visibility: 'public' });
+        const body = (route, who) => (who === 'owner' || who === 'staff' ? WELL_FORMED : '{"broken": ');
+        const walk = (query, writes) => crawlRoutes(walkable(h.app), {
+            identities, secrets: SECRETS, fixtures: { params, query },
+            writes: writes && { origin: 'http://wiki.test', headers: { 'content-type': 'application/json' }, body },
+        });
+        const proved = (r) => {
+            r.assert();   // every cell was really asked: a route with no fixture fails here
+            const unread = r.cells.filter((c) => c.outcome !== 'answered').map((c) => `${c.identity} ${c.method} ${c.path}: ${c.outcome}`);
+            assert.deepStrictEqual(unread, [], 'every request got an answer that could be read');
+            const leaks = r.cells.filter((c) => c.leaks.length).map((c) => `${c.identity} ${c.method} ${c.path} -> ${c.status}: ${c.leakDetails.map((l) => `${l.name} in ${l.where}`).join(', ')}`);
+            assert.deepStrictEqual(leaks, []);
+            console.log(`    (${r.cells.length} requests: ${r.routes.length} routes as ${r.identities.length} people)`);
         };
 
-        await check('every GET route, page and probe, as four people: neither secret appears', async () => {
-            const nonsense = ['-1', 'pg_00000000000000000000000000', "'\"<x>", 'x'.repeat(300)];
-            const values = (name) => (name === 'space' ? ['notes', ...nonsense] : name === 'slug' ? ['open-page', ...nonsense] : [page.id, 1, ...nonsense]);
-            const paths = getPaths(h.app, values, {
-                query: 'q=x&next=%2F&revision=-1&from=a&to=b',
-                extra: ['/api/health', '/api/ready', '/api/nope', '/nope/nope', '/.env', '/api/%', '/auth/callback?code=forged&state=forged', '/auth/login?next=/',
-                    '/auth/logout', '/w/notes/open-page/discuss', `/api/v1/pages/${page.id}/revisions/1/citations`],
-            });
-            const r = await crawl(h, H.req, paths, people, () => SECRETS);
-        const matrix = paths.length * Object.keys(people).length;
-        assert.equal(r.asked, matrix, "every path was asked as every person (" + r.asked + " of " + matrix + ")");
-        assert.equal(r.answered, matrix, "every request got a response (" + r.answered + " of " + matrix + ")");
-        assert.deepStrictEqual(r.missed, [], "every request reached the app and its answer could be read: " + r.missed.join(", "));
-        process.stdout.write("  " + matrix + " requests: " + paths.length + " paths as " + Object.keys(people).length + " people\n");
-            console.log(`    (${paths.length} paths × 4 people; answers ${JSON.stringify(r.statuses)})`);
-            assert.ok(r.answered >= paths.length * 3);
-            assert.deepStrictEqual(r.found, []);
+        await check('every route, page, probe and write, as four people: neither secret appears', async () => {
+            const r = await walk('', true);
+            assert.ok(r.cells.some((c) => c.method === 'POST' && c.identity === 'owner'), 'the writes were asked');
+            proved(r);
         });
 
-        await check('every write route with a broken body, and with a body that makes the Wiki call another service: the answer names no secret', async () => {
-            // The write half is the crawler's own (test/security-crawl.js): the same matrix as the GET half
-            // (every write route and path, as every person, with every body), asked through the same request
-            // function, so the count is the count of the requests that really went out. The write half asks
-            // one body at a time: the number is named here and the crawler counts the requests in flight,
-            // so the claim cannot drift from the code.
-            const WRITE_CONCURRENCY = 1;
-            const bodies = ['{"broken": ', JSON.stringify({ title: 'x', body: H.LONG, media_id: 'med_x', citations: cite, decision: 'approve', visibility: 'public' })];
-            const values = (name) => (name === 'space' ? ['notes'] : name === 'slug' ? ['open-page'] : [page.id]);
-            const r = await crawlWrites(h, H.req, h.app, values, { anonymous: null, owner: people.owner }, SECRETS, { concurrency: WRITE_CONCURRENCY, bodies, origin: 'http://wiki.test' });
-            assert.equal(r.asked, r.expected, 'every write route, method and path was asked as every token, with every body (' + r.asked + ' of ' + r.expected + ')');
-            assert.equal(r.mostInFlight, WRITE_CONCURRENCY, 'the write half asks ' + WRITE_CONCURRENCY + ' broken body at a time (' + r.mostInFlight + ' in flight)');
-            assert.equal(r.answered, r.asked, 'every write request got an answer that could be read (' + r.answered + ' of ' + r.asked + ')');
-            assert.deepStrictEqual(r.missed, [], 'every write request reached the app and its answer could be read: ' + r.missed.join(', '));
-            assert.deepStrictEqual(r.outcomes, { read: r.asked, refused: 0, timeout: 0, unreadable: 0 }, 'every write request was answered and its body read');
-            process.stdout.write('  ' + r.asked + ' write requests: every write route, method and path, as every token and with every body\n');
-            assert.deepStrictEqual(r.found, []);
+        await check('every GET route again with a query (a forged sign-in code among it): neither secret appears', async () => {
+            proved(await walk('q=x&next=%2F&revision=-1&from=a&to=b&code=forged&state=forged', false));
         });
 
         await check('the sentinels are live: the Wiki really sent them to the services it called', async () => {
