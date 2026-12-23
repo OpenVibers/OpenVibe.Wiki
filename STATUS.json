@@ -9,10 +9,10 @@
   "domain": "openvibe.wiki",
   "contracts": "openvibe-contracts v0.490.0",
   "sdk": "openvibe-sdk v0.239.0",
-  "shared": "openvibe-shared v4.494.0",
+  "shared": "openvibe-shared v4.495.0",
   "packages": [
     "openvibe-publishing v1.12.3",
-    "openvibe-shared v4.494.0",
+    "openvibe-shared v4.495.0",
     "openvibe-sdk v0.239.0"
   ],
   "capabilities": [
