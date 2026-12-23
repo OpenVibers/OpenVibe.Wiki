@@ -305,6 +305,29 @@ const EDITORS = 'Editors and owners of this wiki only';
             assert.strictEqual((await row(d.id)).audience, 'private');
             assert.deepStrictEqual(await readers(durl), [404, 404, 404, 200, 404], 'a narrower choice ends sharing with Everyone at once');
         });
+
+        await check('publish-narrower: a draft shared with Everyone and published as VIP or Members is read as its setting, not by every account', async () => {
+            const row = async (id) => await h.db.prepare('SELECT audience FROM shares WHERE service = ? AND kind = ? AND resource_id = ?').get('wiki', 'page', id);
+            for (const visibility of ['vip', 'members']) {
+                // The sheet's Everyone on a draft ("look at this before I publish it") leaves a VIP or Members column alone.
+                const p = await make('open', `Shown before ${visibility}`, { visibility });
+                const url = `/w/open/${p.slug}`;
+                const put = await H.req(h, 'PUT', `/api/v1/page/${p.id}/share`, { token: tok(alice), headers: { 'x-requested-with': 'ov-share' }, body: { audience: 'public' } });
+                assert.strictEqual(put.status, 200, put.text);
+                assert.strictEqual((await h.db.prepare('SELECT visibility FROM wiki_pages WHERE id = ?').get(p.id)).visibility, visibility);
+                assert.ok((await settingsLine(url)).text.includes('Who can read it once published: <strong>'), 'the page promises its setting once published');
+                assert.strictEqual((await api('POST', `/pages/${p.id}/publish`)).status, 200);
+                if (visibility === 'vip') assert.deepStrictEqual(await readers(url), [403, 403, 200, 200, 403], 'VIP once published: role holders, not every signed-in account');
+                else assert.deepStrictEqual(await readers(url), [404, 200, 200, 200, 200], 'Members once published: signed-in accounts');
+                assert.strictEqual((await row(p.id)).audience, 'private', `${visibility}: publishing ends sharing with Everyone`);
+            }
+            // Link and people sharing someone chose still stay through a publish (the review's unchanged-save point).
+            const l = await make('open', 'Link before vip', { visibility: 'vip' });
+            const put = await H.req(h, 'PUT', `/api/v1/page/${l.id}/share`, { token: tok(alice), headers: { 'x-requested-with': 'ov-share' }, body: { audience: 'link' } });
+            assert.strictEqual(put.status, 200, put.text);
+            assert.strictEqual((await api('POST', `/pages/${l.id}/publish`)).status, 200);
+            assert.strictEqual((await row(l.id)).audience, 'link', 'a link stays');
+        });
     } finally {
         await h.stop();
     }

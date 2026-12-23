@@ -580,10 +580,11 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         }
         const b = await before(page);
         await q.setPublished.run({ n: revisionNumber, title: rev.fields.title || page.title, t: now(), id: page.id });
-        // Publishing widens a draft to the visibility its author chose (the Share sheet keeps the column in step). It only
-        // widens: a link or the people named in the Share sheet are sharing someone chose, and publishing (a new revision
-        // of a page shared by link, too) keeps them (plan 235 review, 12-22).
-        if (sharing) await sharing.syncAudience(page.id, page.visibility, { onlyWiden: true });
+        // Publishing moves a draft to the visibility its author chose (the Share sheet keeps the column in step). A link or
+        // the people named in the Share sheet are sharing someone chose, and publishing (a new revision of a page shared by
+        // link, too) keeps them (plan 235 review, 12-22); an Everyone row follows the setting, so a VIP or Members page is
+        // not read by every account once published.
+        if (sharing) await sharing.syncAudience(page.id, page.visibility, { keepSharing: true });
         return await sync(b, page.id, actor);
     }
 

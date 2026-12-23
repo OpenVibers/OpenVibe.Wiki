@@ -150,17 +150,17 @@ function createSharing({ db, config, outbox, now = Date.now, fetchImpl = globalT
          * The service's own audience move (a create form, the editor's select, a publish). The caller
          * has already passed access.canWrite and owns the column and the Search sync; this only keeps
          * the share row in step. The SDK's owner check is for people using the sheet.
-         * onlyWiden (a publish): only a move to Everyone, so a link or a people list someone chose stays.
+         * keepSharing (a publish): a link or a people list someone chose stays; an Everyone row follows the page's
+         * setting, so a draft shown to Everyone and published as VIP or Members is read as that, never by every account.
          * onlyNarrow (an unpublished page's choice for its publication): only Everyone closed to private.
          */
-        syncAudience: async (id, audience, { onlyWiden = false, onlyNarrow = false } = {}) => {
+        syncAudience: async (id, audience, { keepSharing = false, onlyNarrow = false } = {}) => {
             const next = TO_SDK[audience] || 'private';
-            if (onlyWiden && next !== 'public') return;
             if (onlyNarrow && next !== 'private') return;
             await db.tx(async (t) => {
                 const row = await t.maybe('SELECT audience FROM shares WHERE service = $1 AND kind = $2 AND resource_id = $3 FOR UPDATE', [SERVICE, KIND, String(id)]);
                 if (!row || row.audience === next) return;
-                if (onlyNarrow && row.audience !== 'public') return;
+                if ((onlyNarrow || keepSharing) && next === 'private' && row.audience !== 'public') return;
                 await t.exec('UPDATE shares SET audience = $1, revision = revision + 1 WHERE service = $2 AND kind = $3 AND resource_id = $4', [next, SERVICE, KIND, String(id)]);
             });
         },
