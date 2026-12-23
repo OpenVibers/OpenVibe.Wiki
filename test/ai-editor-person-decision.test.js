@@ -56,6 +56,31 @@ const { createAiEditor } = require('../server/wiki/ai-editor');
             assert.equal(await editor.sweep({ limit: 1 }), 0);
             assert.equal(asked, 1, `${c.person}: the AI editor does not ask again`);
         }
+        // The same over HTTP: the AI editor principal's review route (wiki.review.ai_editor) after a person decided is
+        // refused and writes nothing, so the person's decision still decides the index.
+        const aiToken = H.serviceToken({ client: 'orchestrator', sub: 'svc:orchestrator', cap: ['wiki.review.ai_editor'] });
+        for (const c of cases) {
+            const slug = `person-first-http-${c.person}`;
+            await seed(h.svc, {
+                space: { slug, name: 'Person first over HTTP' },
+                pages: [{
+                    title: `Person over HTTP ${c.person}`, body: `Revision 1: ${H.LONG}`,
+                    citations: [{
+                        url: 'https://github.com/OpenVibers/Fixture/blob/01234567/README.md',
+                        retrievedAt: '2026-12-15T00:00:00Z', quote: 'A fictional public README for the isolated review test.',
+                    }],
+                }],
+            }, { log: H.quiet });
+            const page = (await h.svc.aiEditorQueue({ limit: 100 })).find((x) => x.space.slug === slug).page;
+            await h.svc.reviewRevision(slug, page.slug, 1, { decision: c.person }, staff);
+            const r = await H.req(h, 'POST', `/api/v1/pages/${page.id}/revisions/1/review`, { token: aiToken, body: { decision: c.ai } });
+            assert.equal(r.status, 409, r.text);
+            assert.equal(r.json.code, 'review.person_decided');
+            const history = await h.stores.reviews.history(page.id);
+            assert.deepEqual(history.map((x) => [x.reviewerKind, x.decision]), [['person', c.person]], `HTTP ${c.person}: only the person's review is recorded`);
+            const json = await H.req(h, 'GET', `/w/${slug}/${page.slug}.json`);
+            assert.equal(json.json.indexability.indexable, c.indexable, `HTTP ${c.person}: the person's decision decides the index`);
+        }
         console.log('ai-editor-person-decision: a person\'s decision stands over a late AI editor verdict');
     } finally { await h.stop(); }
 })().catch((e) => { console.error(e); process.exit(1); });

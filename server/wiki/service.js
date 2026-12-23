@@ -1620,6 +1620,8 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             return await tx(async () => {
                 // Serialised with recordAiEditorReview, which locks the same row and then looks for a person's review.
                 await q.pageLock.get(page.id);
+                // The AI editor over HTTP follows the same rule: once a person decided this revision, theirs stands.
+                if (aiEditor && (await reviews.latestByKind(page.id, n)).person) fail(409, 'review.person_decided', 'A person has reviewed this revision; their decision stands');
                 const b = await before(page);
                 const review = aiEditor
                     ? await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note })
