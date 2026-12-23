@@ -284,7 +284,7 @@ function vibeProgress({ vibe: v }) {
     const at = Math.max(0, steps.findIndex(([k]) => k === v.status));
     const active = !['done', 'failed', 'cancelled'].includes(v.status);
     const state = (i) => (v.status === 'done' || i < at ? 'done' : i === at && active ? 'now' : 'next');
-    const pageRow = (p) => html`<li class="wk-vp-${p.status}" data-title="${p.title}">${p.url ? html`<a href="${p.url}">${p.title}</a>` : html`<span>${p.title}</span>`}<small>${p.status === 'done' ? `${p.sources} sources${p.images ? ` · ${p.images} picture${p.images === 1 ? '' : 's'}` : ''}` : p.status === 'writing' ? 'writing…' : p.status === 'failed' ? 'not enough found' : 'waiting'}</small></li>`;
+    const pageRow = (p) => html`<li class="wk-vp-${p.status}" data-title="${p.title}">${p.url ? html`<a href="${p.url}">${p.title}</a>` : html`<span>${p.title}</span>`}<small>${p.status === 'done' ? `${p.sources} sources${p.images ? ` · ${p.images} picture${p.images === 1 ? '' : 's'}` : ''}` : p.status === 'writing' ? 'writing…' : p.status === 'failed' ? 'not enough found' : active ? 'waiting' : 'not written'}</small></li>`;
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: 'Vibe a wiki', url: '/vibe' }, { name: v.topic }])}
 <section class="wk-vibe wk-vp" id="wk-vp" data-vibe="${v.id}" data-active="${active ? '1' : '0'}">
 <h1>${v.status === 'done' ? html`Your wiki about <span>${v.topic}</span> is ready` : html`Vibing a wiki about <span>${v.topic}</span>`}</h1>

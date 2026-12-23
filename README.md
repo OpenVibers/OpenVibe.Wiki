@@ -183,7 +183,8 @@ and, with the workers on (production), flushes it every minute and runs the rete
   step, so a restart resumes and pages already made are skipped. AI's quota or queue (429) waits for its Retry-After; a
   page the sources cannot support is left as a red link. `/vibe/:id` shows it live (and refreshes itself without
   JavaScript); `/vibe/:id.json` and `GET /api/v1/vibes/:id` give the same progress. Limits: `WIKI_VIBE_PER_PERSON_DAY`
-  (3) and `WIKI_VIBE_PER_DAY` (30); `WIKI_VIBE_PAGES_QUICK|STANDARD|BIG`, `WIKI_VIBE_CONCURRENCY` (2 pages at a time).
+  (3) and `WIKI_VIBE_PER_DAY` (30); `WIKI_VIBE_PAGES_QUICK|STANDARD|BIG`, `WIKI_VIBE_CONCURRENCY` (2 pages at a time);
+  `WIKI_VIBE_MAX_WAIT_HOURS` (24): a job that has waited that long in all for a busy OpenVibe.AI stops and says so.
   Needs `OV_AI_INTERNAL_URL` and Media; Network grants `wiki` `ai.run.create`/`ai.run.read` (`wiki.*`, `research.*`)
   and `media.object.upload` (namespace `wiki`). Tests: `test/vibe.test.js`.
 - **Seed**: `npm run seed` imports the official "OpenVibe" space (`seeds/openvibe.json`): 42 pages

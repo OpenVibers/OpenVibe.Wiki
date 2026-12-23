@@ -85,6 +85,8 @@ function load(env = process.env) {
             perDay: int(env.WIKI_VIBE_PER_DAY, 30),
             concurrency: Math.max(1, int(env.WIKI_VIBE_CONCURRENCY, 2)),
             intervalMs: int(env.WIKI_VIBE_INTERVAL_MS, 5000),
+            // How long in all a job may wait for a busy OpenVibe.AI (429) before it stops and says so.
+            maxWaitMs: Math.max(1, int(env.WIKI_VIBE_MAX_WAIT_HOURS, 24)) * 3600 * 1000,
             pages: { quick: int(env.WIKI_VIBE_PAGES_QUICK, 6), standard: int(env.WIKI_VIBE_PAGES_STANDARD, 12), big: int(env.WIKI_VIBE_PAGES_BIG, 24) },
         },
         mediaVerifyIntervalMs: int(env.WIKI_MEDIA_VERIFY_INTERVAL_MS, 6 * 60 * 60 * 1000),
