@@ -38,7 +38,7 @@ const ld = (text) => [...text.matchAll(/<script type="application\/ld\+json">([\
         const text = r.text;
 
         // Search results: a title and a description that say what the site does.
-        assert.match(text, /<title>OpenVibe\.Wiki: wikis with full history and cited sources<\/title>/);
+        assert.match(text, /<title>Wikis with full history and cited sources · OpenVibe\.Wiki<\/title>/);
         const desc = /<meta name="description" content="([^"]*)"/.exec(text)[1];
         assert.ok(desc.length <= 160 && /revision history/.test(desc), desc);
         assert.strictEqual((text.match(/<h1\b/g) || []).length, 1, 'one h1');

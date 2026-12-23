@@ -16,6 +16,8 @@ function load(env = process.env) {
     const port = int(env.PORT, 4800);
     const baseUrl = trim(env.BASE_URL || (isProduction ? 'https://openvibe.wiki' : `http://localhost:${port}`));
     const networkUrl = trim(env.OV_NETWORK_URL || 'https://openvibe.network');
+    // The term registry the article linker reads (public, unauthenticated); empty means Network.
+    const termsUrl = trim(env.WIKI_TERMS_URL || '');
     return {
         serviceId: 'wiki',
         nodeEnv,
@@ -36,6 +38,7 @@ function load(env = process.env) {
 
         // Identity: OpenVibe.Network signs user JWTs (SSO) and service tokens (client credentials).
         networkUrl,
+        termsUrl,
         networkInternalUrl: trim(env.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000'),
         networkIssuer: trim(env.OV_NETWORK_ISSUER || networkUrl),
         // The Frame's site groups (the launcher's "Watch & stream", "Build & automate", …) shelve the official wiki's
@@ -98,6 +101,8 @@ function load(env = process.env) {
 
         // Scheduled publication worker.
         scheduleIntervalMs: int(env.WIKI_SCHEDULE_INTERVAL_MS, 15000),
+        // Sharing delivery/expiry worker (openvibe-sdk/share): flush queued share.* events and notifications.
+        sharingIntervalMs: Math.max(10, int(env.WIKI_SHARING_INTERVAL_MS, 15000)),
         workerId: env.WIKI_WORKER_ID || `wiki-${process.pid}`,
 
         // IndexNow (openvibe-shared/indexnow): with a key, search engines are told the moment a

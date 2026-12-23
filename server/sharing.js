@@ -73,28 +73,34 @@ function createSharing({ db, config, outbox, now = Date.now, fetchImpl = globalT
         return body;
     }
 
-    /** One notification, addressed by canonical subject. It never carries a page's title or text. */
+    /**
+     * One notification, addressed by canonical subject. It never carries a page's title or text.
+     * Network's keyed upsert makes the SDK's stable delivery_id the dedupe key, so a retry after a
+     * 503 or a lost response updates the same row instead of delivering twice; a failed request
+     * throws so the SDK keeps the delivery pending for the next worker tick.
+     */
     async function notify(n) {
         const to = n && n.to;
         if (!to || to.type !== 'user') return;
+        const deliveryId = n && n.delivery_id != null ? String(n.delivery_id) : '';
+        if (!deliveryId) throw new Error('Sharing notification has no delivery_id');
+        const kind = /^[a-z][a-z0-9._-]{0,40}$/.test(String(n.kind || '')) ? String(n.kind) : 'notice';
         const words = {
             'share.added': ['A wiki page was shared with you', 'Open it on OpenVibe.Wiki.'],
             'share.access_requested': ['Someone asked for access to your page', 'Review the request on OpenVibe.Wiki.'],
             'share.transfer.requested': ['Someone wants to give you a page', 'Accept or decline it on OpenVibe.Wiki.'],
             'share.transfer.answered': ['A page transfer was answered', 'See what happened on OpenVibe.Wiki.'],
-        }[n.kind] || ['Sharing on OpenVibe.Wiki', 'There is something new for you.'];
-        try {
-            await networkJson({
-                path: '/internal/notifications/push', method: 'POST',
-                json: {
-                    subject: to.id, type: 'GENERIC', title: words[0], message: words[1],
-                    service: 'wiki', url: config.baseUrl,
-                    category: 'social',
-                },
-            });
-        } catch (err) {
-            log.warn('[Sharing] notification not sent:', err.message);
-        }
+        }[kind] || ['Sharing on OpenVibe.Wiki', 'There is something new for you.'];
+        await networkJson({
+            path: '/internal/notifications/upsert', method: 'POST',
+            json: {
+                subject: to.id,
+                key: `share:${kind}:${deliveryId.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64)}`,
+                type: 'GENERIC', title: words[0], message: words[1],
+                service: 'wiki', url: config.baseUrl,
+                category: 'social',
+            },
+        });
     }
 
     /** The row's audience change keeps the old column in step and re-indexes (a no-op when already there). */
@@ -122,7 +128,7 @@ function createSharing({ db, config, outbox, now = Date.now, fetchImpl = globalT
     const shares = createShares({
         db,
         network: { json: networkJson },
-        events: { publish: async (envelope) => await outbox.emit(envelope) },
+        events: { publish: async (envelope) => await outbox.enqueue(db, envelope) },
         notify,
         onAudienceChange,
         onOwnerChange,

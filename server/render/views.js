@@ -10,6 +10,7 @@ const showcase = require('openvibe-shared/showcase');
 const { figureHtml } = require('openvibe-publishing/media');
 const { infoboxToText, mediaRefs } = require('../wiki/content');
 const { pickBlock, foldBlock } = require('./short');
+const { DEFAULT_DESCRIPTION } = require('./layout');
 const reviewKind = require('../wiki/review-kind');
 
 const { html, raw } = ssr;
@@ -234,6 +235,12 @@ const VIBE_SIZES = [['quick', 'Quick', 'about 6 pages'], ['standard', 'Standard'
 const VIBE_IDEAS = ['Kim Possible', 'The Legend of Zelda', 'Studio Ghibli', 'Ancient Rome', 'Octopuses', 'Tokyo', 'Jazz', 'Minecraft'];
 const VIBE_STATUS = { queued: 'Waiting to start', researching: 'Researching', planning: 'Planning the pages', writing: 'Writing pages', done: 'Done', failed: 'Stopped', cancelled: 'Cancelled' };
 
+/** Where sign-in returns a signed-out person: back to /vibe with the topic they chose still filled in (a local path only). */
+function vibeNext(topic = '') {
+    const t = String(topic || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
+    return t ? `/vibe?${new URLSearchParams({ topic: t })}` : '/vibe';
+}
+
 /** The form: a topic, a size and who can read it. The home's small one is a search-style box (wiki.css .wk-h-search). */
 function vibeForm({ actor, topic = '', compact = false, size = 'standard', visibility = 'public' } = {}) {
     const signedIn = !!(actor && actor.subject);
@@ -243,7 +250,7 @@ function vibeForm({ actor, topic = '', compact = false, size = 'standard', visib
     const button = html`<button type="submit">${signedIn ? 'Vibe it' : 'Sign in to vibe'}</button>`;
     const ideas = html`<p class="wk-vibe-ideas">${compact ? 'Try ' : 'Ideas: '}${VIBE_IDEAS.slice(0, compact ? 4 : 8).map((t, i) => html`${i ? ', ' : ''}<a href="/vibe?topic=${e(t)}">${t}</a>`)}</p>`;
     const attrs = signedIn ? { action: '/vibe', method: 'post' } : { action: '/auth/login', method: 'get' };
-    const next = signedIn ? '' : html`<input type="hidden" name="next" value="/vibe">`;
+    const next = signedIn ? '' : html`<input type="hidden" name="next" value="${vibeNext(topic)}">`;
     if (compact) return html`<form class="wk-h-search wk-vibe-form" action="${attrs.action}" method="${attrs.method}">${next}<label for="${id}">Name any topic: OpenVibe researches it and writes the wiki</label><span>${input}${button}</span>${ideas}</form>`;
     const radio = (name, v, checked, label, hint) => html`<label><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}${raw(off)}><span><b>${label}</b><small>${hint}</small></span></label>`;
     return html`<form class="wk-vibe-form" action="${attrs.action}" method="${attrs.method}">${next}
@@ -262,6 +269,7 @@ function vibePage({ actor, topic = '', mine = [], recent = [], error = null, per
 <section class="wk-vibe"><h1>Vibe a wiki</h1>
 <p class="wk-vibe-lede">Name anything. OpenVibe reads about it across Wikipedia, its fan wiki, Wikidata, the web and open picture libraries, plans the pages a reader would want, and writes each one with its pictures and the sources it rests on. It takes a few minutes; you can watch it happen.</p>
 ${error ? notice('error', error) : ''}
+${actor && actor.subject ? '' : html`<p class="wk-notice wk-info" id="wk-vibe-signin">Vibing a wiki needs an OpenVibe account: it runs AI in your name, up to ${String(perPersonDay)} a day. <a href="/auth/login?next=${e(vibeNext(topic))}">Sign in</a> and ${topic ? 'your topic stays' : 'you come back here'}. Reading the wikis people vibed needs no account.</p>`}
 ${vibeForm({ actor, topic })}
 <ol class="wk-vibe-how"><li><b>Research</b><span>Pages and pictures about your topic, each kept with its link, licence and when it was read.</span></li><li><b>Plan</b><span>A main page, then the people, places, works and ideas the sources cover.</span></li><li><b>Write</b><span>Every page cites its sources and credits its pictures. Then the wiki is yours to edit.</span></li></ol>
 <p class="wk-muted">The text is written by AI and says so on every page; search engines are asked to wait until a person has checked each page. You can vibe ${String(perPersonDay)} wikis a day.</p>
@@ -312,7 +320,7 @@ ${v.pages.length ? html`<ol class="wk-vp-pages">${v.pages.map(pageRow)}</ol>` : 
 /** The home's structured data: the site (with its search), the official pages it lists, and the questions it answers. */
 function homeJsonLd({ shelves = new Map(), spaces = [], baseUrl }) {
     const SITE = String(baseUrl).replace(/\/+$/, '');
-    const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Wiki', url: `${SITE}/`,
+    const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Wiki', url: `${SITE}/`, description: DEFAULT_DESCRIPTION,
         potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${SITE}/search?q={search_term_string}` }, 'query-input': 'required name=search_term_string' } }];
     const items = [];
     for (const s of spaces) {
@@ -761,6 +769,30 @@ ${n ? html`<p class="wk-muted">${String(n)} ${n === 1 ? 'page matches' : 'pages 
 </section>`;
 }
 
+const GLOSSARY_KINDS = [
+    ['site', 'Sites'], ['feature', 'Features'], ['page', 'Pages'], ['tool', 'Tools'], ['concept', 'Concepts'],
+];
+
+/** The network glossary (plan-link-graph piece 7): every registry term, grouped by kind. */
+function glossaryPage({ terms = [], version = '' } = {}) {
+    const byKind = new Map();
+    for (const term of terms) {
+        if (!byKind.has(term.kind)) byKind.set(term.kind, []);
+        byKind.get(term.kind).push(term);
+    }
+    for (const list of byKind.values()) list.sort((a, b) => a.label.localeCompare(b.label));
+    const ordered = [...GLOSSARY_KINDS.filter(([k]) => byKind.has(k)).map(([k, label]) => [k, label]),
+        ...[...byKind.keys()].filter((k) => !GLOSSARY_KINDS.some(([g]) => g === k)).sort().map((k) => [k, k])];
+    if (!ordered.length) {
+        return raw(html`<h1>Glossary</h1><p>Nothing is in the network glossary yet. When the term registry has entries, they will be listed here.</p>`);
+    }
+    return raw(html`<h1>Glossary</h1>
+<p class="muted">${terms.length} term${terms.length === 1 ? '' : 's'} OpenVibe links to, from the network registry${version ? html` (version ${version})` : ''}. Each one links to the best page for it: a site, a docs section, a tool or a wiki article.</p>
+<nav aria-label="Glossary sections"><ul>${ordered.map(([k, label]) => html`<li><a href="#glossary-${k}">${label} (${byKind.get(k).length})</a></li>`)}</ul></nav>
+${ordered.map(([k, label]) => html`<section><h2 id="glossary-${k}">${label}</h2><dl>${byKind.get(k).map((term) => html`<dt><a href="${term.url}">${term.label}</a></dt>${term.summary ? html`<dd>${term.summary}${term.site ? html` <span class="muted">(${term.site})</span>` : ''}</dd>` : (term.site ? html`<dd class="muted">${term.site}</dd>` : '')}${term.aliases.length ? html`<dd class="muted">Also called: ${term.aliases.join(', ')}</dd>` : ''}`)}</dl></section>`)}
+`);
+}
+
 function recentPage({ items }) {
     return html`<section><h1>Recent changes</h1>
 <p>Public pages by the time their current revision was published. <a href="/feed.atom">Atom</a> · <a href="/feed.json">JSON Feed</a></p>
@@ -790,9 +822,9 @@ function signInPage({ next, message }) {
 }
 
 module.exports = {
-    vibePage, vibeProgress, vibeForm,
+    vibePage, vibeProgress, vibeForm, vibeNext,
     vipGateBody, sharedGateBody,
     home, homeJsonLd, spacePage, articlePage, relatedPlace, historyPage, sourcesPage, diffPage, editPage, formValuesFromRevision, newSpacePage,
     spaceSettingsPage, importPage, pageSettingsPage, revertPage, confirmPublishPage, proposalsPage, searchPage, recentPage,
-    signInPage, errorBody, wpath, VIS_LABEL,
+    signInPage, errorBody, glossaryPage, wpath, VIS_LABEL,
 };

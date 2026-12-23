@@ -69,6 +69,7 @@ const INTERNAL = [
                 'server/sharing.js': 'OpenVibe.Network (configured) for identity lookups and the notification push; never a URL a user chose',
                 'server/identity/names.js': 'OpenVibe.Network (configured) resolve-batch for editors\' public names; never a URL a user chose',
                 'server/wiki/ai-editor.js': 'raw.githubusercontent.com only (a fixed host): a cited file in OpenVibers\' own public repositories, the org pinned by OWN_GITHUB; redirects refused, 10 s, 20 KB',
+                'server/terms-linker.js': 'OpenVibe.Network term registry (configured WIKI_TERMS_URL, defaulting to Network): a configured service address, never a URL a user chose',
             };
             const root = path.join(__dirname, '..');
             const found = [];

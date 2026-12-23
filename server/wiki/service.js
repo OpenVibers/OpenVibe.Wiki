@@ -108,7 +108,17 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
     const roles = async (actor, opts = { fresh: true }) => { await access.loadRoles(actor, opts); await access.loadShares(actor); return actor; };
 
     // ── Queries (PostgreSQL; async prepared statements via openvibe-sdk/db prepare) ──
+    const aiEditorPublicRevision = `FROM wiki_pages p JOIN wiki_spaces s ON s.id = p.space_id
+        WHERE p.id = ? AND p.published_revision = ? AND p.state = 'published'
+        AND p.visibility = 'public' AND s.visibility = 'public' AND s.deleted_at IS NULL`;
     const q = {
+        aiEditorPublicRevision: db.prepare(`SELECT 1 ${aiEditorPublicRevision}`),
+        aiEditorLiveClaim: db.prepare(`SELECT 1 ${aiEditorPublicRevision}
+            AND EXISTS (SELECT 1 FROM wiki_ai_editor_retries r WHERE r.page_id = p.id
+                AND r.revision = p.published_revision AND r.claim_id = ? AND r.not_before > ?)`),
+        aiEditorSpaceLock: db.prepare(`SELECT s.id FROM wiki_spaces s JOIN wiki_pages p ON p.space_id = s.id
+            WHERE p.id = ? AND s.visibility = 'public' AND s.deleted_at IS NULL FOR SHARE OF s`),
+        aiEditorPageLock: db.prepare(`SELECT p.* ${aiEditorPublicRevision} FOR NO KEY UPDATE OF p`),
         spaceById: db.prepare('SELECT * FROM wiki_spaces WHERE id = ?'),
         spacesByIds: db.prepare('SELECT * FROM wiki_spaces WHERE id = ANY(?)'),
         spaceBySlug: db.prepare('SELECT * FROM wiki_spaces WHERE slug = ?'),
@@ -478,6 +488,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             if (rev && (await decide(space, page, rev)).indexable) indexNowUrl = pageUrl(space, page);
         }
         return { state, visibility, revision, indexRevision, indexNowUrl };
+    }
+
+    // Hold the public state and revision stable through database writes.
+    // Use space then page order and never hold either lock across source/model I/O.
+    async function lockAiEditorPage(pageId, revision) {
+        if (!await q.aiEditorSpaceLock.get(pageId)) return null;
+        return await q.aiEditorPageLock.get(pageId, revision);
     }
 
     // ── Side tables written with each revision ───────────────
@@ -1311,11 +1328,17 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          * published revision.
          */
         async aiEditorQueue({ limit = 3 } = {}) {
+            // Read claim generations before verdicts so a finisher invalidates stale queue snapshots.
+            const retries = await db.prepare(`SELECT r.* FROM wiki_ai_editor_retries r JOIN wiki_pages p
+                ON p.id = r.page_id AND p.published_revision = r.revision`).all();
+            const byRevision = new Map(retries.map((r) => [`${r.page_id}:${r.revision}`, r]));
             const out = [];
             const rows = await expandPublished(await q.allPublishedPublic.all());
             // Never reviewed first, oldest first; a rejection due again after them.
             rows.sort((a, b) => (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
             for (const x of rows) {
+                const retry = byRevision.get(`${x.page.id}:${x.page.published_revision}`);
+                if (retry && Number(retry.not_before) > now()) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
                 if (!rec || !(rec.mode === 'ai' || aiAssistedImport(rec) || rec.stubProvider)) continue;
                 if (x.reviews.person) continue;
@@ -1324,26 +1347,55 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 const ai = x.reviews.ai_editor;
                 if (ai && (ai.decision === 'approved' || !(Date.parse(ai.reviewedAt) < now() - REVIEW_AGAIN_MS))) continue;
                 const [cites] = await citations.forRevisions([{ entityId: x.page.id, revision: x.page.published_revision }]);
-                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [] });
+                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [], previousClaim: retry ? retry.claim_id : null });
                 if (out.length >= limit) break;
             }
             return out;
+        },
+
+        // Five minutes covers source fetching and a three-minute AI call. No transaction spans I/O.
+        async claimAiEditorReview(pageId, revision, previousClaim, claimId) {
+            return await tx(async () => {
+                if (!await lockAiEditorPage(pageId, revision)) return null;
+                const at = now();
+                return await db.prepare(`INSERT INTO wiki_ai_editor_retries (page_id, revision, not_before, claim_id)
+                    VALUES (?, ?, ?, ?) ON CONFLICT (page_id, revision) DO UPDATE
+                    SET not_before = EXCLUDED.not_before, claim_id = EXCLUDED.claim_id
+                    WHERE wiki_ai_editor_retries.claim_id = ? AND wiki_ai_editor_retries.not_before <= ?
+                    RETURNING failures`).get(pageId, revision, at + 5 * 60_000, claimId, previousClaim, at);
+            });
+        },
+
+        async aiEditorReviewIsCurrent(pageId, revision, claimId) {
+            return Boolean(claimId ? await q.aiEditorLiveClaim.get(pageId, revision, claimId, now())
+                : await q.aiEditorPublicRevision.get(pageId, revision));
+        },
+
+        // Only the live lease moves the retry state: an expired worker's late failure is no attempt, and a replacement
+        // reclaims the revision with the count it had.
+        async deferAiEditorReview(pageId, revision, claimId, failures, delay) {
+            const at = now();
+            return Boolean(await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = ?
+                WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ?
+                AND EXISTS (SELECT 1 ${aiEditorPublicRevision}) RETURNING page_id`).get(failures, at + delay, pageId, revision, claimId, at, pageId, revision));
         },
 
         /**
          * The AI editor's verdict on one published revision, under svc:wiki.ai-editor (internal, never on HTTP): the same
          * record and index update as a review over the API by a principal holding wiki.review.ai_editor.
          */
-        async recordAiEditorReview(pageId, revision, { decision, note = null } = {}) {
+        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null } = {}) {
             if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
-            const page = await q.pageById.get(pageId);
-            if (!page || page.state === 'deleted') fail(404, 'page.not_found', 'No such page');
             const n = Number(revision);
             const actor = { kind: 'service', service: 'svc:wiki.ai-editor', subject: null };
             return await tx(async () => {
+                const page = await lockAiEditorPage(pageId, n);
+                if (!page) return null;
+                if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = 0, not_before = 0, claim_id = 'done:' || claim_id
+                    WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(pageId, n, claimId, now())) return null;
                 const b = await before(page);
                 const review = await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note });
-                if (page.state === 'published' && page.published_revision === n) await sync(b, page.id, actor, { updatedIfIndexChanged: true });
+                await sync(b, page.id, actor, { updatedIfIndexChanged: true });
                 return review;
             });
         },

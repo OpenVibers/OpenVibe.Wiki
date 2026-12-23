@@ -41,12 +41,22 @@ async function shareExport(db, subject) {
     const asked = await db.many("SELECT * FROM share_access_requests WHERE service = $1 AND subject->>'id' = $2", ['wiki', subject]);
     return owned.length || member.length || asked.length ? [{ name: 'shares.json', content: { owned, member_of: member, requests: asked } }] : [];
 }
-async function shareErase(t, subjects) {
+async function shareErase(t, subjects, counts = null) {
     for (const subject of subjects) {
         await t.exec("DELETE FROM share_members WHERE service = $1 AND subject->>'id' = $2", ['wiki', subject]);
         await t.exec("DELETE FROM share_access_requests WHERE service = $1 AND subject->>'id' = $2", ['wiki', subject]);
         await t.exec("DELETE FROM share_transfers WHERE service = $1 AND (from_subject->>'id' = $2 OR to_subject->>'id' = $2)", ['wiki', subject]);
         await t.exec("DELETE FROM shares WHERE service = $1 AND owner_subject->>'id' = $2", ['wiki', subject]);
+    }
+    // Queued notifications/events (share_deliveries) and unsent Events envelopes are account-linked
+    // receipts too: delete those that still mention any erased subject so the workers cannot send
+    // a deleted person's subject or re-create a grant for them after erasure.
+    if (subjects.length) {
+        const match = (col) => `EXISTS (SELECT 1 FROM unnest($1::text[]) AS erased(id) WHERE ${col}::text LIKE '%' || erased.id || '%')`;
+        const deliveries = await t.exec(`DELETE FROM share_deliveries WHERE ${match('body')}`, [subjects]);
+        if (counts) counts.add(counts.erased, 'share_deliveries', deliveries);
+        const outbox = await t.exec(`DELETE FROM wiki_event_outbox WHERE ${match('envelope')}`, [subjects]);
+        if (counts) counts.add(counts.erased, 'wiki_event_outbox', outbox);
     }
 }
 
@@ -71,7 +81,7 @@ async function extraExport(db, subject) {
 /** The account-data handle over Wiki's database and service (service.deleteSpace for the person's own spaces). */
 function create({ db, svc, log = console } = {}) {
     async function extraErase(t, subjects, counts) {
-        await shareErase(t, subjects);
+        await shareErase(t, subjects, counts);
         // Their own user spaces go the way their owner would delete them (a savepoint inside this transaction).
         const spaces = await t.many("SELECT id FROM wiki_spaces WHERE kind = 'user' AND owner = ANY($1::text[]) AND deleted_at IS NULL", [subjects]);
         for (const s of spaces) await svc.deleteSpace(s.id, SYSTEM);

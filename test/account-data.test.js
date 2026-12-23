@@ -93,10 +93,30 @@ async function check(name, fn) {
             assert.ok(!JSON.stringify(part.body).includes(bob.subject));
         });
 
-        await check('the deletion deletes her own space, removes her role and watch, leaves her edit authorless, and confirms once', async () => {
+        const carol = H.subject();
+        await check('queued and unsent share deliveries/outbox envelopes name her before erasure, and an unrelated one stays', async () => {
+            const delivery = (id, body, deliveredAt = null) => db.prepare(
+                'INSERT INTO share_deliveries (id, channel, body, created_at, delivered_at) VALUES (?, ?, ?::jsonb, now(), ?)',
+            ).run(id, 'notify', JSON.stringify(body), deliveredAt);
+            await delivery('00000000-0000-4000-8000-000000000001', { kind: 'share.added', to: { type: 'user', id: alice.subject }, actor: { type: 'user', id: bob.subject }, ref: { service: 'wiki', kind: 'page', id: 'p_x' } });
+            await delivery('00000000-0000-4000-8000-000000000002', { kind: 'share.added', to: { type: 'user', id: bob.subject }, actor: { type: 'user', id: alice.subject }, ref: { service: 'wiki', kind: 'page', id: 'p_x' } }, new Date().toISOString());
+            await delivery('00000000-0000-4000-8000-000000000003', { kind: 'share.added', to: { type: 'user', id: bob.subject }, actor: { type: 'user', id: carol }, ref: { service: 'wiki', kind: 'page', id: 'p_y' } });
+            const envelope = (event_id, subject) => JSON.stringify({ event_id, event_type: 'share.granted', version: 1, timestamp: new Date().toISOString(), source: 'wiki', subject: { type: 'user', id: subject }, payload: { subject: { type: 'user', id: subject } } });
+            await db.prepare('INSERT INTO wiki_event_outbox (event_id, envelope, created_at) VALUES (?, ?::jsonb, ?)').run('evt_queued_alice', envelope('evt_queued_alice', alice.subject), Date.now());
+            await db.prepare('INSERT INTO wiki_event_outbox (event_id, envelope, created_at, sent_at) VALUES (?, ?::jsonb, ?, ?)').run('evt_sent_alice', envelope('evt_sent_alice', alice.subject), Date.now() - 1000, Date.now() - 500);
+            await db.prepare('INSERT INTO wiki_event_outbox (event_id, envelope, created_at) VALUES (?, ?::jsonb, ?)').run('evt_kept_carol', envelope('evt_kept_carol', carol), Date.now());
+            assert.ok(await count("SELECT count(*) FROM share_deliveries WHERE body::text LIKE '%' || $1 || '%'", [alice.subject]) >= 2);
+            assert.ok(await count("SELECT count(*) FROM wiki_event_outbox WHERE envelope::text LIKE '%' || $1 || '%'", [alice.subject]) >= 2);
+        });
+
+        await check('the deletion deletes her own space, removes her role and watch, leaves her edit authorless, confirms once, and scrubs her share receipts', async () => {
             const event = ev('evt_01JZ0000000000000000000D01', 'network.account.deleted', { deletion_id: 'del_01JZ0000000000000000000DE1', subject: alice.subject });
             const r = await deliver(event);
             assert.deepStrictEqual([r.status, r.json && r.json.outcome], [200, 'erased'], JSON.stringify(r.json));
+            assert.strictEqual(await count("SELECT count(*) FROM share_deliveries WHERE body::text LIKE '%' || $1 || '%'", [alice.subject]), 0, 'no queued or delivered share receipt still names her');
+            assert.strictEqual(await count('SELECT count(*) FROM share_deliveries'), 1, 'an unrelated share receipt stays');
+            assert.strictEqual(await count("SELECT count(*) FROM wiki_event_outbox WHERE envelope::text LIKE '%' || $1 || '%'", [alice.subject]), 0, 'no unsent or sent outbox receipt still names her');
+            assert.strictEqual(await count("SELECT count(*) FROM wiki_event_outbox WHERE event_id = 'evt_kept_carol'"), 1, 'the unrelated queued event stays');
             const space = await db.maybe('SELECT owner, created_by, deleted_at FROM wiki_spaces WHERE id = $1', [mine.id]);
             assert.ok(space.deleted_at, 'her space is deleted');
             assert.deepStrictEqual([space.owner, space.created_by], ['deleted', 'deleted']);
