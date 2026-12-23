@@ -110,6 +110,16 @@ async function start({ config, db: givenDb = null, now = () => Date.now(), fetch
         if (platform.media.configured) {
             timers.push(setInterval(() => svc.verifyAllMedia(platform.media.resolve).catch((err) => log.warn(`[Wiki] media check: ${err.message}`)), config.mediaVerifyIntervalMs));
         }
+        // Sharing delivery queue and member/transfer expiry (openvibe-sdk/share): send queued share.* events and
+        // recipient notifications, and expire grants even when nobody is editing.
+        let sharingBusy = false;
+        timers.push(setInterval(async () => {
+            if (sharingBusy) return;
+            sharingBusy = true;
+            try { await sharing.work(); }
+            catch (err) { log.warn(`[Wiki] sharing worker: ${err.message}`); }
+            finally { sharingBusy = false; }
+        }, config.sharingIntervalMs));
         if (platform.eventsConfigured) platform.outbox.start();
         if (platform.ai.configured && platform.media.configured) vibes.startWorker();
         // The AI editor (server/wiki/ai-editor.js, 12-15): three AI-written pages every ten minutes, checked against their

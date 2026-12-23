@@ -240,9 +240,11 @@ function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = nul
         configured: !!(tokenClient && config.aiInternalUrl),
         /**
          * Run a workflow and wait for it: → the run's output. Long runs are polled. Throws IntegrationError with the run's
-         * own code when it failed, 429 with retryAfter (seconds) when AI's quota or queue is full.
+         * own code when it failed, 429 with retryAfter (seconds) when AI's quota or queue is full. `beforeSend`, if given,
+         * is asked after the service token is in hand and right before the run is created; false cancels the run unsent
+         * (409 run.cancelled_before_send), so a caller can recheck what it is about to send after every wait.
          */
-        async run(workflow, input, { subject = null, idempotencyKey = null, waitMs = 55000, totalMs = 300000, signal = null, task = null, choice = null } = {}) {
+        async run(workflow, input, { subject = null, idempotencyKey = null, waitMs = 55000, totalMs = 300000, signal = null, task = null, choice = null, beforeSend = null } = {}) {
             if (!ai.configured) throw new IntegrationError(503, 'ai.unavailable', 'OpenVibe.AI is not configured (OV_AI_INTERNAL_URL)');
             const headers = async () => ({ ...(await forAudience('openvibe.ai').authHeaders()), 'Content-Type': 'application/json', Accept: 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) });
             let citations = [];
@@ -262,7 +264,9 @@ function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = nul
             const body = task
                 ? { task, input, ...(choice ? { choice } : {}), ...subjectFields }
                 : { workflow, input, ...(choice ? { choice } : {}), ...subjectFields };
-            let run = await call(`${config.aiInternalUrl}/api/v1/runs?wait=${waitMs}`, { method: 'POST', headers: await headers(), body: JSON.stringify(body) });
+            const createHeaders = await headers();
+            if (beforeSend && !await beforeSend()) throw new IntegrationError(409, 'run.cancelled_before_send', `${task || workflow} was cancelled before it was sent`);
+            let run = await call(`${config.aiInternalUrl}/api/v1/runs?wait=${waitMs}`, { method: 'POST', headers: createHeaders, body: JSON.stringify(body) });
             const until = Date.now() + totalMs;
             while (run && !['succeeded', 'cached', 'failed', 'cancelled'].includes(run.status)) {
                 if (Date.now() > until) throw new IntegrationError(504, 'ai.timeout', `${task || workflow} did not finish in ${Math.round(totalMs / 1000)} s`);

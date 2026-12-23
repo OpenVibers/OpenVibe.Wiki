@@ -299,6 +299,12 @@ const VIBE_SIZES = [['quick', 'Quick', 'about 6 pages'], ['standard', 'Standard'
 const VIBE_IDEAS = ['Kim Possible', 'The Legend of Zelda', 'Studio Ghibli', 'Ancient Rome', 'Octopuses', 'Tokyo', 'Jazz', 'Minecraft'];
 const VIBE_STATUS = { queued: 'Waiting to start', researching: 'Researching', planning: 'Planning the pages', writing: 'Writing pages', done: 'Done', failed: 'Stopped', cancelled: 'Cancelled' };
 
+/** Where sign-in returns a signed-out person: back to /vibe with the topic they chose still filled in (a local path only). */
+function vibeNext(topic = '') {
+    const t = String(topic || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
+    return t ? `/vibe?${new URLSearchParams({ topic: t })}` : '/vibe';
+}
+
 /** The form: a topic, a size and who can read it. The home's small one is a search-style box (wiki.css .wk-h-search). */
 function vibeForm({ actor, topic = '', compact = false, size = 'standard', visibility = 'public' } = {}) {
     const signedIn = !!(actor && actor.subject);
@@ -308,7 +314,7 @@ function vibeForm({ actor, topic = '', compact = false, size = 'standard', visib
     const button = html`<button type="submit">${signedIn ? 'Vibe it' : 'Sign in to vibe'}</button>`;
     const ideas = html`<p class="wk-vibe-ideas">${compact ? 'Try ' : 'Ideas: '}${VIBE_IDEAS.slice(0, compact ? 4 : 8).map((t, i) => html`${i ? ', ' : ''}<a href="/vibe?topic=${e(t)}">${t}</a>`)}</p>`;
     const attrs = signedIn ? { action: '/vibe', method: 'post' } : { action: '/auth/login', method: 'get' };
-    const next = signedIn ? '' : html`<input type="hidden" name="next" value="/vibe">`;
+    const next = signedIn ? '' : html`<input type="hidden" name="next" value="${vibeNext(topic)}">`;
     if (compact) return html`<form class="wk-h-search wk-vibe-form" action="${attrs.action}" method="${attrs.method}">${next}<label for="${id}">Name any topic: OpenVibe researches it and writes the wiki</label><span>${input}${button}</span>${ideas}</form>`;
     const radio = (name, v, checked, label, hint) => html`<label><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}${raw(off)}><span><b>${label}</b><small>${hint}</small></span></label>`;
     return html`<form class="wk-vibe-form" action="${attrs.action}" method="${attrs.method}">${next}
@@ -327,6 +333,7 @@ function vibePage({ actor, topic = '', mine = [], recent = [], error = null, per
 <section class="wk-vibe"><h1>Vibe a wiki</h1>
 <p class="wk-vibe-lede">Name anything. OpenVibe reads about it across Wikipedia, its fan wiki, Wikidata, the web and open picture libraries, plans the pages a reader would want, and writes each one with its pictures and the sources it rests on. It takes a few minutes; you can watch it happen.</p>
 ${error ? notice('error', error) : ''}
+${actor && actor.subject ? '' : html`<p class="wk-notice wk-info" id="wk-vibe-signin">Vibing a wiki needs an OpenVibe account: it runs AI in your name, up to ${String(perPersonDay)} a day. <a href="/auth/login?next=${e(vibeNext(topic))}">Sign in</a> and ${topic ? 'your topic stays' : 'you come back here'}. Reading the wikis people vibed needs no account.</p>`}
 ${vibeForm({ actor, topic })}
 <ol class="wk-vibe-how"><li><b>Research</b><span>Pages and pictures about your topic, each kept with its link, licence and when it was read.</span></li><li><b>Plan</b><span>A main page, then the people, places, works and ideas the sources cover.</span></li><li><b>Write</b><span>Every page cites its sources and credits its pictures. Then the wiki is yours to edit.</span></li></ol>
 <p class="wk-muted">The text is written by AI and says so on every page; search engines are asked to wait until a person has checked each page. You can vibe ${String(perPersonDay)} wikis a day.</p>
@@ -897,7 +904,7 @@ function signInPage({ next, message }) {
 }
 
 module.exports = {
-    vibePage, vibeProgress, vibeForm,
+    vibePage, vibeProgress, vibeForm, vibeNext,
     vipGateBody, sharedGateBody,
     home, homeJsonLd, spacePage, articlePage, relatedPlace, historyPage, sourcesPage, diffPage, editPage, formValuesFromRevision, newSpacePage,
     spaceSettingsPage, importPage, pageSettingsPage, revertPage, confirmPublishPage, proposalsPage, searchPage, recentPage,

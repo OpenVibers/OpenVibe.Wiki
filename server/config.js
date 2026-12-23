@@ -101,6 +101,8 @@ function load(env = process.env) {
 
         // Scheduled publication worker.
         scheduleIntervalMs: int(env.WIKI_SCHEDULE_INTERVAL_MS, 15000),
+        // Sharing delivery/expiry worker (openvibe-sdk/share): flush queued share.* events and notifications.
+        sharingIntervalMs: Math.max(10, int(env.WIKI_SHARING_INTERVAL_MS, 15000)),
         workerId: env.WIKI_WORKER_ID || `wiki-${process.pid}`,
 
         // IndexNow (openvibe-shared/indexnow): with a key, search engines are told the moment a
