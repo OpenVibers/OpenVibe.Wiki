@@ -328,6 +328,20 @@ const EDITORS = 'Editors and owners of this wiki only';
             assert.strictEqual((await api('POST', `/pages/${l.id}/publish`)).status, 200);
             assert.strictEqual((await row(l.id)).audience, 'link', 'a link stays');
         });
+
+        await check('two saves at once: a published VIP page set to Everyone and back to VIP ends with no Everyone row', async () => {
+            // Both saves read the page before either wrote; the second compared VIP with that stale VIP, skipped the share
+            // row and left it Everyone beside a VIP column, and every signed-in account read the VIP page.
+            const row = async (id) => (await h.db.prepare('SELECT audience FROM shares WHERE service = ? AND kind = ? AND resource_id = ?').get('wiki', 'page', id)).audience;
+            const p = await make('open', 'Saved twice', { visibility: 'vip' });
+            assert.strictEqual((await api('POST', `/pages/${p.id}/publish`)).status, 200);
+            const actor = () => ({ kind: 'user', subject: alice.subject, staff: false });
+            await Promise.all([h.svc.setPageVisibility(p.id, { visibility: 'public' }, actor()), h.svc.setPageVisibility(p.id, { visibility: 'vip' }, actor())]);
+            const col = (await h.db.prepare('SELECT visibility FROM wiki_pages WHERE id = ?').get(p.id)).visibility;
+            assert.strictEqual(col, 'vip', 'the later save wins the column');
+            assert.strictEqual(await row(p.id), 'private', 'the share row follows the column that was written');
+            assert.deepStrictEqual(await readers(`/w/open/${p.slug}`), [403, 403, 200, 200, 403], 'VIP: role holders, not every signed-in account');
+        });
     } finally {
         await h.stop();
     }

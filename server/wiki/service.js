@@ -126,6 +126,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         spaces: db.prepare("SELECT * FROM wiki_spaces WHERE deleted_at IS NULL ORDER BY (kind = 'official') DESC, lower(name), id"),
         insertSpace: db.prepare(`INSERT INTO wiki_spaces (id, slug, name, description, kind, visibility, owner, created_by, created_at, updated_at)
                                  VALUES (@id, @slug, @name, @description, @kind, @visibility, @owner, @created_by, @now, @now)`),
+        pageByIdForUpdate: db.prepare('SELECT * FROM wiki_pages WHERE id = ? FOR UPDATE'),
         pageById: db.prepare('SELECT * FROM wiki_pages WHERE id = ?'),
         pageBySlug: db.prepare('SELECT * FROM wiki_pages WHERE space_id = ? AND slug = ?'),
         pagesOfSpace: db.prepare("SELECT * FROM wiki_pages WHERE space_id = ? AND state <> 'deleted' ORDER BY position, lower(title), id"),
@@ -1101,12 +1102,17 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const space = await spaceOrFail(page.space_id);
             if (!access.canManage(space, actor)) fail(403, 'page.forbidden', 'Only an owner of this space changes page visibility');
             return await tx(async () => {
-                const b = await before(page);
-                const nextVisibility = checkVisibility(visibility, page.visibility, space);
+                // The page as it is now, locked: whether the choice changed (and so whether the share row moves) is decided
+                // against the column this write replaces, never a copy read before another save committed (two saves at
+                // once left a VIP column beside an Everyone row, read by every signed-in account).
+                const live = await q.pageByIdForUpdate.get(page.id);
+                if (!live) fail(404, 'page.not_found', 'No such page');
+                const b = await before(live);
+                const nextVisibility = checkVisibility(visibility, live.visibility, space);
                 await db.prepare('UPDATE wiki_pages SET visibility = ?, noindex = ?, updated_at = ? WHERE id = ?')
-                    .run(nextVisibility, noindex == null ? page.noindex : (noindex ? 1 : 0), now(), page.id);
-                if (sharing && nextVisibility !== page.visibility) {
-                    await sharing.syncAudience(page.id, nextVisibility, page.state === 'published' ? {} : { onlyNarrow: true });
+                    .run(nextVisibility, noindex == null ? live.noindex : (noindex ? 1 : 0), now(), live.id);
+                if (sharing && nextVisibility !== live.visibility) {
+                    await sharing.syncAudience(live.id, nextVisibility, live.state === 'published' ? {} : { onlyNarrow: true });
                 }
                 const out = await sync(b, page.id, actor);
                 return { page: await q.pageById.get(page.id), ...out };
