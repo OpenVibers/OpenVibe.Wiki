@@ -23,6 +23,7 @@ const { createMachine } = require('./http/machine');
 const { createActorLimits } = require('./http/actor-limits');
 const { actorMiddleware } = require('./http/common');
 const { describeRef } = require('./sharing');
+const { forService } = require('openvibe-sdk/analytics');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
@@ -40,6 +41,17 @@ function createApp({ config, telemetry = null, svc, viewers: baseViewers, platfo
     require('./render/layout').setRelease(release.release);
     const metrics = require('openvibe-shared/metrics').instrument(app, { service: 'wiki', release: release.release });
     if (telemetry) app.use(telemetry.middleware());   // request telemetry (server/index.js)
+    // Request counting into Network's ingest (openvibe-sdk analytics.forService): null and nothing mounted unless
+    // ANALYTICS_INGEST_URL is set, in a drill, or (one warning) without the client secret or visitor key. `mounts`
+    // are the prefixes the routers below are mounted at, so a route is counted as /api/v1/pages/:id, not /pages/:id.
+    const traffic = forService({
+        service: 'Wiki', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        ingestUrl: config.analytics.ingestUrl, visitorKey: config.analytics.visitorKey,
+        drill: config.drill, mounts: ['/auth', '/api/v1'], log, fetch: fetchImpl,
+    });
+    if (traffic) app.use(traffic);
+    app.locals.traffic = traffic;
     metrics.registry.gauge({
         name: 'wiki_event_outbox', help: 'Events in the outbox by state', labelNames: ['state'],
         collect: () => { const c = platform.outbox.counts(); return [{ labels: { state: 'pending' }, value: c.pending }, { labels: { state: 'rejected' }, value: c.rejected }]; },

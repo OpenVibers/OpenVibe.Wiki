@@ -119,6 +119,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         aiEditorSpaceLock: db.prepare(`SELECT s.id FROM wiki_spaces s JOIN wiki_pages p ON p.space_id = s.id
             WHERE p.id = ? AND s.visibility = 'public' AND s.deleted_at IS NULL FOR SHARE OF s`),
         aiEditorPageLock: db.prepare(`SELECT p.* ${aiEditorPublicRevision} FOR NO KEY UPDATE OF p`),
+        pageLock: db.prepare('SELECT id FROM wiki_pages WHERE id = ? FOR NO KEY UPDATE'),
         spaceById: db.prepare('SELECT * FROM wiki_spaces WHERE id = ?'),
         spacesByIds: db.prepare('SELECT * FROM wiki_spaces WHERE id = ANY(?)'),
         spaceBySlug: db.prepare('SELECT * FROM wiki_spaces WHERE slug = ?'),
@@ -1405,6 +1406,8 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 if (!page) return null;
                 if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = 0, not_before = 0, claim_id = 'done:' || claim_id
                     WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(pageId, n, claimId, now())) return null;
+                // A person decided while the run was open: theirs stands (the index gate reads the latest review).
+                if ((await reviews.latestByKind(page.id, n)).person) return null;
                 const b = await before(page);
                 const review = await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note });
                 await sync(b, page.id, actor, { updatedIfIndexChanged: true });
@@ -1627,6 +1630,10 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const prop = await q.proposalByRev.get(page.id, n);
             if (prop && prop.status === 'pending') fail(409, 'review.proposal_pending', 'This revision is a pending AI proposal: approve or reject the proposal', { proposal_id: prop.id });
             return await tx(async () => {
+                // Serialised with recordAiEditorReview, which locks the same row and then looks for a person's review.
+                await q.pageLock.get(page.id);
+                // The AI editor over HTTP follows the same rule: once a person decided this revision, theirs stands.
+                if (aiEditor && (await reviews.latestByKind(page.id, n)).person) fail(409, 'review.person_decided', 'A person has reviewed this revision; their decision stands');
                 const b = await before(page);
                 const review = aiEditor
                     ? await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note })
