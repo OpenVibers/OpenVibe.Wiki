@@ -597,16 +597,28 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
      */
     async function revisionVisible(space, page, n, actor, proposal) {
         if (access.canEdit(space, actor)) return true;
-        // A shared *draft* opens at its head revision. A published page still shows only its published revision
-        // to a reader who is not an editor, however it was shared.
-        if (page.state !== 'published' && actor && actor.wikiShares && actor.wikiShares.has(page.id)) return true;
+        const approvedOrHuman = async () => {
+            const p = proposal === undefined ? await q.proposalByRev.get(page.id, n) : proposal;
+            return !p || p.status === 'approved';
+        };
+        // A shared *draft* opens at its head revision, but never at an AI proposal nobody approved: the proposal
+        // queue is its editors' alone (plan 235). A published page still shows only its published revision to a
+        // reader who is not an editor, however it was shared.
+        if (page.state !== 'published' && actor && actor.wikiShares && actor.wikiShares.has(page.id)) return await approvedOrHuman();
         if (sharing && page.state !== 'published') {
             const row = await sharing.shareOf(page.id).catch(() => null);
-            if (row && (row.audience === 'public' || row.audience === 'link')) return true;
+            if (row && (row.audience === 'public' || row.audience === 'link')) return await approvedOrHuman();
         }
         if (page.state !== 'published' || !page.published_revision || n > page.published_revision) return false;
-        const p = proposal === undefined ? await q.proposalByRev.get(page.id, n) : proposal;
-        return !p || p.status === 'approved';
+        return await approvedOrHuman();
+    }
+
+    /** The revision a reader of a shared draft opens: its head, below any AI proposal nobody approved (null: none). */
+    async function sharedDraftHead(page) {
+        const held = new Set((await q.proposalsOfPage.all(page.id)).filter((p) => p.status !== 'approved').map((p) => p.revision));
+        let n = await revisions.headNumber(page.id);
+        while (Number.isInteger(n) && n > 0 && held.has(n)) n -= 1;
+        return Number.isInteger(n) && n > 0 ? n : null;
     }
 
     /** { space, page, rev, decision } for published pages, in four queries whatever their number (no N+1). */
@@ -1141,7 +1153,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             await roles(actor);
             if (!access.canReadPage(space, page, actor)) fail(404, 'page.not_found', 'No such page');
             const canEdit = access.canEdit(space, actor);
-            let n = revision == null ? (page.state === 'published' ? page.published_revision : await revisions.headNumber(page.id)) : Number(revision);
+            let n = revision == null ? (page.state === 'published' ? page.published_revision : canEdit ? await revisions.headNumber(page.id) : await sharedDraftHead(page)) : Number(revision);
             const proposal = Number.isInteger(n) ? await q.proposalByRev.get(page.id, n) : undefined;
             if (!Number.isInteger(n) || !await revisionVisible(space, page, n, actor, proposal || null)) fail(404, 'revision.not_found', 'No such revision');
             const rev = await revisions.get(page.id, n);

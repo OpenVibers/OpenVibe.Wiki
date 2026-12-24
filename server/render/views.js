@@ -408,7 +408,7 @@ function spacePage({ space, tree, canEdit, canManage, proposals }) {
 <p class="wk-muted">${space.kind === 'official' ? 'Official wiki' : 'Community wiki'} · ${VIS_LABEL[space.visibility]}</p>
 ${space.description ? html`<p>${space.description}</p>` : ''}
 ${canEdit ? html`<p class="wk-actions">${raw(kit.button({ href: `/s/${e(space.slug)}/new`, label: 'New page', icon: 'plus' }))}${canManage ? html` ${raw(kit.button({ href: `/s/${e(space.slug)}/import`, label: 'Import pages', icon: 'upload', kind: 'quiet' }))} ${raw(kit.button({ href: `/s/${e(space.slug)}/settings`, label: 'Wiki settings', icon: 'gear', kind: 'quiet' }))}` : ''}</p>` : ''}
-${proposals && proposals.length ? html`<p>${notice('info', `${proposals.length} AI proposal(s) wait for review.`)} <a href="/s/${e(space.slug)}/proposals">Review them</a></p>` : ''}
+${proposals && proposals.length ? html`<p class="wk-notice wk-info" role="status" data-proposals-wait>${proposalsWaiting(proposals.length)} None is published until a person approves it. ${PROPOSALS_SCOPE} ${raw(kit.button({ href: `/s/${e(space.slug)}/proposals`, label: 'Review them', kind: 'quiet' }))}</p>` : ''}
 <h2>Pages</h2>${tree.length ? raw(treeHtml(tree, space)) : raw(kit.empty({ icon: 'book', title: 'No pages yet', text: canEdit ? 'Write the first page: a title, a few lines, and the wiki starts.' : 'The first page appears here once someone writes it.', action: canEdit ? { href: `/s/${e(space.slug)}/new`, label: 'Write the first page', icon: 'plus' } : null }))}
 ${space.visibility === 'public' ? html`<p class="wk-muted">Follow this wiki: <a href="/s/${e(space.slug)}/feed.atom" type="application/atom+xml">Atom</a> · <a href="/s/${e(space.slug)}/feed.json" type="application/feed+json">JSON Feed</a></p>` : ''}
 </section>`;
@@ -822,10 +822,16 @@ function confirmPublishPage({ space, page, rev }) {
     return html`<section><h1>Publish revision ${String(rev)} of ${page.title}?</h1><form method="post" action="${base}/settings" class="wk-form"><input type="hidden" name="op" value="publish"><input type="hidden" name="revision" value="${String(rev)}"><p><button type="submit">Publish</button> <a href="${base}/history">Cancel</a></p></form></section>`;
 }
 
+// The AI proposal queue belongs to one wiki: its editors see it and decide here. It is not the OpenVibe.Network review
+// inbox (Network Review), which neither shows these proposals nor approves them (plan 235).
+const PROPOSALS_SCOPE = 'This list belongs to this wiki, and only its editors see it. It is separate from Network Review, which does not list or approve these.';
+const proposalsWaiting = (n) => (n === 1 ? '1 AI proposal waits for review.' : `${n} AI proposals wait for review.`);
+
 function proposalsPage({ space, items }) {
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }, { name: 'AI proposals' }])}
 <section><h1>AI proposals in ${space.name}</h1>
-<p class="wk-muted">AI workflows propose revisions; nothing they write is published until a person approves it here.</p>
+<p class="wk-muted">AI workflows propose new revisions of this wiki's pages. Nothing they write is published until a person approves it here.</p>
+<p class="wk-muted" data-proposals-scope>${PROPOSALS_SCOPE}</p>
 ${items.length ? html`<ul class="wk-proposals">${items.map(({ proposal: p, page }) => html`<li><a href="${wpath(space, page)}?rev=${String(p.revision)}">${page.title}, revision ${String(p.revision)}</a> by workflow <code>${p.workflow_id}</code> (run <code>${p.run_id}</code>)${p.stub_provider ? ' · stub provider' : ''} ${t(p.created_at)}
 ${p.base_revision ? html` · <a href="${wpath(space, page)}/diff/${String(p.base_revision)}/${String(p.revision)}">diff against revision ${String(p.base_revision)}</a>` : ''}
 ${p.note ? html`<br><span class="wk-muted">${p.note}</span>` : ''}
