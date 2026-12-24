@@ -336,7 +336,25 @@ const EDITORS = 'Editors and owners of this wiki only';
             const p = await make('open', 'Saved twice', { visibility: 'vip' });
             assert.strictEqual((await api('POST', `/pages/${p.id}/publish`)).status, 200);
             const actor = () => ({ kind: 'user', subject: alice.subject, staff: false });
-            await Promise.all([h.svc.setPageVisibility(p.id, { visibility: 'public' }, actor()), h.svc.setPageVisibility(p.id, { visibility: 'vip' }, actor())]);
+            // The order is pinned, never left to the store (on PostgreSQL two calls at once take the row lock in either
+            // order): the Everyone save reaches its transaction first and waits there, the VIP save reads the page (still
+            // VIP: nothing is written yet) and reaches its own, and only then does the Everyone save run and commit; the
+            // VIP save's transaction starts after that commit.
+            const orig = h.db.tx;
+            const gate = () => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; };
+            const aAtTx = gate(), bAtTx = gate(), aCommitted = gate();
+            let calls = 0;
+            h.db.tx = async (fn, o) => {
+                const n = calls++;
+                if (n === 0) { aAtTx.open(); await bAtTx.p; try { return await orig(fn, o); } finally { aCommitted.open(); } }
+                if (n === 1) { bAtTx.open(); await aCommitted.p; }
+                return await orig(fn, o);
+            };
+            try {
+                const a = h.svc.setPageVisibility(p.id, { visibility: 'public' }, actor());
+                await aAtTx.p;
+                await Promise.all([a, h.svc.setPageVisibility(p.id, { visibility: 'vip' }, actor())]);
+            } finally { h.db.tx = orig; }
             const col = (await h.db.prepare('SELECT visibility FROM wiki_pages WHERE id = ?').get(p.id)).visibility;
             assert.strictEqual(col, 'vip', 'the later save wins the column');
             assert.strictEqual(await row(p.id), 'private', 'the share row follows the column that was written');
