@@ -16,7 +16,9 @@
  *
  * The job is one wiki_vibes row a worker takes under a lease. Progress is saved after every step, so a restart or a
  * refusal resumes where it stopped (pages already made are skipped); AI's quota or queue being full (429) waits for its
- * Retry-After. Limits: WIKI_VIBE_PER_PERSON_DAY and WIKI_VIBE_PER_DAY.
+ * Retry-After, and stops the other page writers until then. The waits add up in progress.waited_ms: once they would pass
+ * WIKI_VIBE_MAX_WAIT_HOURS (24) the job stops and says so, keeping the pages it wrote, instead of waiting forever.
+ * Limits: WIKI_VIBE_PER_PERSON_DAY and WIKI_VIBE_PER_DAY.
  */
 const crypto = require('crypto');
 const { ulid } = require('openvibe-contracts').ids;
@@ -148,6 +150,7 @@ function contentsOf(plan) {
 function createVibes({ db, svc, platform, config, now = () => Date.now(), log = console }) {
     const cfg = config.vibe || {};
     const pagesFor = (size) => (cfg.pages && cfg.pages[size]) || { quick: 6, standard: 12, big: 24 }[size] || 12;
+    const maxWaitMs = cfg.maxWaitMs || DAY_MS;
     const owner = `wiki-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
     const q = {
         insert: db.prepare(`INSERT INTO wiki_vibes (id, space_id, topic, lang, size, status, requested_by, progress, created_at, updated_at)
@@ -325,9 +328,16 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
             for (const p of first) await writeOne(v, space, actor, p, titles, ai);
             const width = cfg.concurrency || 2;
             let next = 0;
-            await Promise.all(Array.from({ length: Math.min(width, todo.length) }, async () => {
-                while (next < todo.length) { const p = todo[next++]; await writeOne(v, space, actor, p, titles, ai); }
+            // A writer that meets a full quota stops the others from starting pages, and the job waits until every
+            // writer has finished: none of them keeps calling AI or saving after the lease is given back.
+            let stop = null;
+            await Promise.allSettled(Array.from({ length: Math.min(width, todo.length) }, async () => {
+                while (!stop && next < todo.length) {
+                    const p = todo[next++];
+                    try { await writeOne(v, space, actor, p, titles, ai); } catch (err) { stop = stop || err; }
+                }
             }));
+            if (stop) throw stop;
             // One more try for pages that hit a passing failure.
             for (const p of v.plan.pages.filter((x) => (v.progress.pages[x.slug] || {}).status === 'waiting')) await writeOne(v, space, actor, p, titles, ai);
             const states = Object.values(v.progress.pages);
@@ -338,8 +348,20 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
             log.log(`[Vibe] ${v.id} "${v.topic}": ${written} of ${v.plan.pages.length} pages`);
         } catch (err) {
             if (err && err.status === 429) {
-                const wait = Math.max(30, Math.min(Number(err.retryAfter) || 300, 6 * 3600));
-                await save(v, { retry_at: now() + wait * 1000, error: `Waiting for OpenVibe.AI: ${err.message}`, lease_owner: null, lease_until: null });
+                const wait = Math.max(30, Math.min(Number(err.retryAfter) || 300, 6 * 3600)) * 1000;
+                // A job from before this count started at none.
+                const waited = (Number(v.progress.waited_ms) || 0) + wait;
+                if (waited > maxWaitMs) {
+                    const hours = Math.round(maxWaitMs / 3600000);
+                    log.warn(`[Vibe] ${v.id} "${v.topic}" failed: OpenVibe.AI busy past ${hours} h`);
+                    await save(v, {
+                        status: 'failed', finished_at: now(), retry_at: null, lease_owner: null, lease_until: null,
+                        error: `OpenVibe.AI stayed busy for over ${hours} hour${hours === 1 ? '' : 's'}, so this wiki stopped. The pages already written stay. Try again later.`,
+                    });
+                    return;
+                }
+                v.progress.waited_ms = waited;
+                await save(v, { retry_at: now() + wait, error: `Waiting for OpenVibe.AI: ${err.message}`, lease_owner: null, lease_until: null });
                 return;
             }
             const attempts = (v.attempts || 0) + 1;
