@@ -20,6 +20,9 @@ const PER_TICK = 3;
 // met a different input) is asked again an hour later with a new key, at most REVIEW_TRIES times, then recorded as
 // rejected for a person (12-15: OpenVibe.AI answers a key it has seen with that same run, and a key it has seen with a
 // different input with idempotency.conflict, so one page's failed review came back on every tick, 26 times).
+// OpenVibe.AI keeps a finished run, and so its key, for AI_RUN_RETENTION_DAYS (30 by default; 12-24), so the 3-day
+// re-look of a page that could not be finished goes on from its try count (r3, r4, r5, then r6...): starting again at
+// zero would only replay the three failed runs and record "could not finish" again without asking.
 const REVIEW_TRIES = 3;
 const REVIEW_RETRY_MS = 60 * 60 * 1000;
 const failedForThePage = (err) => /^(output|input)\.|^idempotency\./.test(String(err && err.code || ''));
@@ -118,8 +121,8 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
                 log.warn(`[Wiki] AI editor on ${id}: ${err.code || err.message}`);
                 if (failedForThePage(err)) {
                     const k = claim.failures + 1;
-                    if (k < REVIEW_TRIES) await svc.deferAiEditorReview(id, revision, claimId, k, REVIEW_RETRY_MS);
-                    else if (await svc.recordAiEditorReview(id, revision, { claimId, decision: 'rejected', note: `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.` })) done += 1;
+                    if (k % REVIEW_TRIES) await svc.deferAiEditorReview(id, revision, claimId, k, REVIEW_RETRY_MS);
+                    else if (await svc.recordAiEditorReview(id, revision, { claimId, failures: k, decision: 'rejected', note: `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.` })) done += 1;
                     continue;
                 }
                 await svc.deferAiEditorReview(id, revision, claimId, claim.failures, 0);

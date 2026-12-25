@@ -1415,15 +1415,18 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          * The AI editor's verdict on one published revision, under svc:wiki.ai-editor (internal, never on HTTP): the same
          * record and index update as a review over the API by a principal holding wiki.review.ai_editor.
          */
-        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null } = {}) {
+        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null, failures = 0 } = {}) {
             if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
             const n = Number(revision);
+            // A "could not finish" verdict keeps its try count: OpenVibe.AI keeps a run's key for AI_RUN_RETENTION_DAYS
+            // (30) and answers it with the same failed run, so the re-look three days later goes on with new keys.
+            const tries = Math.max(0, Math.trunc(Number(failures)) || 0);
             const actor = { kind: 'service', service: 'svc:wiki.ai-editor', subject: null };
             return await tx(async () => {
                 const page = await lockAiEditorPage(pageId, n);
                 if (!page) return null;
-                if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = 0, not_before = 0, claim_id = 'done:' || claim_id
-                    WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(pageId, n, claimId, now())) return null;
+                if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = 0, claim_id = 'done:' || claim_id
+                    WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(tries, pageId, n, claimId, now())) return null;
                 // A person decided while the run was open: theirs stands (the index gate reads the latest review).
                 if ((await reviews.latestByKind(page.id, n)).person) return null;
                 const b = await before(page);
