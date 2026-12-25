@@ -21,10 +21,10 @@
  *
  * Terms link in ordinary rendered text only. The shared linker already leaves code, quotes, headings and
  * links alone; the article's blocks add no-link areas of their own that it cannot know by tag name, so
- * they are marked data-ov-noterms first (markNoLink): a block's title (role="heading"), a callout title
- * and a hero kicker are headings; a [[link]] to a page that does not exist yet is still a link; a chat
- * is quoted words under people's names; the infobox stays as written; and a byline is a person's
- * name, never a term (name and person auto-linking stays off).
+ * they are marked data-ov-noterms first (markNoLink): a block's title (role="heading"), a callout title,
+ * a hero kicker, a card's title and kicker and a step's title are headings; a [[link]] to a page that
+ * does not exist yet is still a link; a chat is quoted words under people's names; the infobox stays as
+ * written; and a byline is a person's name, never a term (name and person auto-linking stays off).
  */
 const OVTerms = require('openvibe-shared/ov-terms');
 
@@ -40,7 +40,8 @@ function registryTerms(body) {
 }
 
 /** The class names of the rendered blocks whose words never link (see above). */
-const NO_LINK_CLASSES = new Set(['ov-wikilink', 'ov-chat', 'ov-infobox', 'ov-callout-title', 'ov-kicker', 'ov-section-by']);
+const NO_LINK_CLASSES = new Set(['ov-wikilink', 'ov-chat', 'ov-infobox', 'ov-callout-title', 'ov-kicker', 'ov-card-title',
+    'ov-card-kicker', 'ov-step-title', 'ov-section-by']);
 const START_TAG = /<([a-zA-Z][a-zA-Z0-9-]*)(\s[^<>]*)?>/g;
 
 function isNoLink(attrs) {

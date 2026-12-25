@@ -8,8 +8,8 @@
  * the text after a fence that closes, and after a nested fence that closes. No-link areas do not: fenced
  * code (top level, nested with an inner fence, tildes, a fence left open to the end of the page, a fence
  * inside a block that holds ":::"), inline code, a quote, a heading, a link, a [[link]] (also to a page
- * that does not exist yet), a block's title, a callout title, a hero kicker, a chat (the speaker's name and
- * the quoted words), the infobox and a byline. A name is never a term: person auto-linking stays off.
+ * that does not exist yet), a block's title, a callout title, a hero kicker, a card's title and kicker, a
+ * step's title, a chat (the speaker's name and the quoted words), the infobox and a byline. A name is never a term: person auto-linking stays off.
  *
  * The shared linker knows code, quotes, headings and links by tag, so those fixtures guard the renderer
  * (a fence that stops closing would show here). The rest (from the missing-page [[link]] down) link
@@ -58,6 +58,11 @@ const PLAIN = {
     'steps title': `:::steps{title="${T}"}\nLaunch: go\n:::`,
     'callout title': `:::callout{tone="info" title="${T}"}\nNothing here.\n:::`,
     'hero kicker': `:::hero{kicker="${T}"}\nNothing here.\n:::`,
+    // A card's and a step's own title and kicker are headings too. Nothing after the words joins them to the next
+    // span (no note, a detail that opens with a bracket), so each of these links when its mark is missing.
+    'card title': `:::cards\ngood | Probe | The ${T}\n:::`,
+    'card kicker': `:::cards\ngood | The ${T}. | Probe\n:::`,
+    'step title': `:::steps\nFly the ${T}: (about an hour) go\n:::`,
     'chat speaker': `:::chat\n${T} · (noon): hello\n:::`,
     'chat words': `:::chat\nAda · 12:01: the ${T} left\n:::`,
     'chat title': `:::chat{title="${T}"}\nAda · 12:01: hello\n:::`,
