@@ -18,6 +18,13 @@
  * Only a real registry answer replaces the copy: an object with a terms list (and, when it says how
  * many, exactly that many). A 200 maintenance or status body is an outage, not an empty registry, so
  * it keeps the last good links and waits like any other failure; a valid empty list does unlink.
+ *
+ * Terms link in ordinary rendered text only. The shared linker already leaves code, quotes, headings and
+ * links alone; the article's blocks add no-link areas of their own that it cannot know by tag name, so
+ * they are marked data-ov-noterms first (markNoLink): a block's title (role="heading"), a callout title
+ * and a hero kicker are headings; a [[link]] to a page that does not exist yet is still a link; a chat
+ * is quoted words under people's names; the infobox stays as written; and a byline is a person's
+ * name, never a term (name and person auto-linking stays off).
  */
 const OVTerms = require('openvibe-shared/ov-terms');
 
@@ -30,6 +37,27 @@ function registryTerms(body) {
     if (!body || typeof body !== 'object' || !Array.isArray(body.terms)) return null;
     if (body.count !== undefined && body.count !== body.terms.length) return null;
     return body.terms;
+}
+
+/** The class names of the rendered blocks whose words never link (see above). */
+const NO_LINK_CLASSES = new Set(['ov-wikilink', 'ov-chat', 'ov-infobox', 'ov-callout-title', 'ov-kicker', 'ov-section-by']);
+const START_TAG = /<([a-zA-Z][a-zA-Z0-9-]*)(\s[^<>]*)?>/g;
+
+function isNoLink(attrs) {
+    if (/\srole\s*=\s*"heading"/.test(attrs)) return true;
+    const cls = /\sclass\s*=\s*"([^"]*)"/.exec(attrs);
+    return !!cls && cls[1].split(/\s+/).some((c) => NO_LINK_CLASSES.has(c));
+}
+
+/**
+ * Mark the no-link areas of a rendered article body. The body is the renderer's escaped output (no raw
+ * < in text or attribute values), and the mark is one attribute name right after the tag name, so the
+ * rest of the markup keeps its bytes.
+ */
+function markNoLink(html) {
+    return String(html || '').replace(START_TAG, (tag, name, attrs) => (
+        attrs && !/\sdata-ov-noterms\b/.test(attrs) && isNoLink(attrs) ? `<${name} data-ov-noterms${tag.slice(name.length + 1)}` : tag
+    ));
 }
 
 function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = console, refreshMs = REFRESH_MS, backoffMs = BACKOFF_MS, backoffMaxMs = BACKOFF_MAX_MS } = {}) {
@@ -72,11 +100,11 @@ function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = c
         if (!body) return body;
         const m = await matcher();
         if (!m || !m.size) return body;
-        const { html: linked } = OVTerms.linkHtml(body, { matcher: m, self });
+        const { html: linked } = OVTerms.linkHtml(markNoLink(body), { matcher: m, self });
         return linked;
     }
 
     return { linkArticleBody };
 }
 
-module.exports = { createTermsLinker, registryTerms };
+module.exports = { createTermsLinker, registryTerms, markNoLink };
