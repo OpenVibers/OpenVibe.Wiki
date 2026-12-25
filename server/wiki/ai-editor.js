@@ -20,9 +20,18 @@ const PER_TICK = 3;
 // met a different input) is asked again an hour later with a new key, at most REVIEW_TRIES times, then recorded as
 // rejected for a person (12-15: OpenVibe.AI answers a key it has seen with that same run, and a key it has seen with a
 // different input with idempotency.conflict, so one page's failed review came back on every tick, 26 times).
+// OpenVibe.AI keeps a finished run, and so its key, for AI_RUN_RETENTION_DAYS (30 by default; 12-24), so the 3-day
+// re-look of a page that could not be finished goes on from its try count (r3, r4, r5, then r6...): starting again at
+// zero would only replay the three failed runs and record "could not finish" again without asking. The release before
+// that kept the verdict with a count of 0: such a page (its latest verdict "could not finish", its count 0) goes on at
+// REVIEW_TRIES too. A run that ended failed for a reason not the page's (OpenVibe.AI restarted under it, no provider
+// answered, a quota) spent its key as well, so the next try, an hour on, is asked under a new one, r(failures + spent),
+// without counting towards "could not finish" (it replayed the stored failure on every tick before).
 const REVIEW_TRIES = 3;
 const REVIEW_RETRY_MS = 60 * 60 * 1000;
 const failedForThePage = (err) => /^(output|input)\.|^idempotency\./.test(String(err && err.code || ''));
+const COULD_NOT_FINISH = `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.`;
+const couldNotFinish = (review) => Boolean(review && review.decision === 'rejected' && review.note === COULD_NOT_FINISH);
 
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -111,18 +120,22 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
             const claimId = crypto.randomUUID();
             const claim = await svc.claimAiEditorReview(id, revision, x.previousClaim, claimId);
             if (!claim) continue;
+            const spent = Number(claim.spent) || 0;
+            // The queue's verdict is the one this claim follows (a finisher moves the claim, so a stale snapshot claims nothing).
+            const failures = Number(claim.failures) || (couldNotFinish(x.aiEditor) ? REVIEW_TRIES : 0);
             try {
-                if (await reviewOne(x, claim.failures, claimId)) done += 1;
-                else await svc.deferAiEditorReview(id, revision, claimId, claim.failures, 0);
+                if (await reviewOne(x, failures + spent, claimId)) done += 1;
+                else await svc.deferAiEditorReview(id, revision, claimId, failures, 0);
             } catch (err) {
                 log.warn(`[Wiki] AI editor on ${id}: ${err.code || err.message}`);
                 if (failedForThePage(err)) {
-                    const k = claim.failures + 1;
-                    if (k < REVIEW_TRIES) await svc.deferAiEditorReview(id, revision, claimId, k, REVIEW_RETRY_MS);
-                    else if (await svc.recordAiEditorReview(id, revision, { claimId, decision: 'rejected', note: `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.` })) done += 1;
+                    const k = failures + 1;
+                    if (k % REVIEW_TRIES) await svc.deferAiEditorReview(id, revision, claimId, k, REVIEW_RETRY_MS);
+                    else if (await svc.recordAiEditorReview(id, revision, { claimId, failures: k, decision: 'rejected', note: COULD_NOT_FINISH })) done += 1;
                     continue;
                 }
-                await svc.deferAiEditorReview(id, revision, claimId, claim.failures, 0);
+                if (err && err.runFinished) await svc.deferAiEditorReview(id, revision, claimId, failures, REVIEW_RETRY_MS, spent + 1);
+                else await svc.deferAiEditorReview(id, revision, claimId, failures, 0);
                 if (String(err.code || '').startsWith('ai.')) break;
             }
         }

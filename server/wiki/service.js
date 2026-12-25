@@ -1378,7 +1378,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 const ai = x.reviews.ai_editor;
                 if (ai && (ai.decision === 'approved' || !(Date.parse(ai.reviewedAt) < now() - REVIEW_AGAIN_MS))) continue;
                 const [cites] = await citations.forRevisions([{ entityId: x.page.id, revision: x.page.published_revision }]);
-                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [], previousClaim: retry ? retry.claim_id : null });
+                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [], previousClaim: retry ? retry.claim_id : null, aiEditor: ai || null });
                 if (out.length >= limit) break;
             }
             return out;
@@ -1393,7 +1393,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                     VALUES (?, ?, ?, ?) ON CONFLICT (page_id, revision) DO UPDATE
                     SET not_before = EXCLUDED.not_before, claim_id = EXCLUDED.claim_id
                     WHERE wiki_ai_editor_retries.claim_id = ? AND wiki_ai_editor_retries.not_before <= ?
-                    RETURNING failures`).get(pageId, revision, at + 5 * 60_000, claimId, previousClaim, at);
+                    RETURNING failures, spent`).get(pageId, revision, at + 5 * 60_000, claimId, previousClaim, at);
             });
         },
 
@@ -1403,27 +1403,32 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         },
 
         // Only the live lease moves the retry state: an expired worker's late failure is no attempt, and a replacement
-        // reclaims the revision with the count it had.
-        async deferAiEditorReview(pageId, revision, claimId, failures, delay) {
+        // reclaims the revision with the count it had. `spent` (null: as it is) counts the keys spent by runs that ended
+        // failed for a reason not the page's (migrations/0012); it only grows.
+        async deferAiEditorReview(pageId, revision, claimId, failures, delay, spent = null) {
             const at = now();
-            return Boolean(await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = ?
+            const s = spent == null ? null : Math.max(0, Math.trunc(Number(spent)) || 0);
+            return Boolean(await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = ?, spent = GREATEST(spent, COALESCE(?::integer, spent))
                 WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ?
-                AND EXISTS (SELECT 1 ${aiEditorPublicRevision}) RETURNING page_id`).get(failures, at + delay, pageId, revision, claimId, at, pageId, revision));
+                AND EXISTS (SELECT 1 ${aiEditorPublicRevision}) RETURNING page_id`).get(failures, at + delay, s, pageId, revision, claimId, at, pageId, revision));
         },
 
         /**
          * The AI editor's verdict on one published revision, under svc:wiki.ai-editor (internal, never on HTTP): the same
          * record and index update as a review over the API by a principal holding wiki.review.ai_editor.
          */
-        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null } = {}) {
+        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null, failures = 0 } = {}) {
             if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
             const n = Number(revision);
+            // A "could not finish" verdict keeps its try count: OpenVibe.AI keeps a run's key for AI_RUN_RETENTION_DAYS
+            // (30) and answers it with the same failed run, so the re-look three days later goes on with new keys.
+            const tries = Math.max(0, Math.trunc(Number(failures)) || 0);
             const actor = { kind: 'service', service: 'svc:wiki.ai-editor', subject: null };
             return await tx(async () => {
                 const page = await lockAiEditorPage(pageId, n);
                 if (!page) return null;
-                if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = 0, not_before = 0, claim_id = 'done:' || claim_id
-                    WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(pageId, n, claimId, now())) return null;
+                if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = 0, claim_id = 'done:' || claim_id
+                    WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(tries, pageId, n, claimId, now())) return null;
                 // A person decided while the run was open: theirs stands (the index gate reads the latest review).
                 if ((await reviews.latestByKind(page.id, n)).person) return null;
                 const b = await before(page);

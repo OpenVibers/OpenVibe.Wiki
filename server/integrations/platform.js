@@ -276,7 +276,10 @@ function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = nul
             if (!run) throw new IntegrationError(503, 'ai.unavailable', 'OpenVibe.AI answered without a run');
             if (run.status === 'failed' || run.status === 'cancelled') {
                 const e = run.error || {};
-                throw new IntegrationError(e.code === 'quota.exceeded' || e.code === 'govern.exceeded' ? 429 : 502, e.code || 'ai.run_failed', e.detail || e.message || `${task || workflow} ${run.status}`);
+                // runFinished: OpenVibe.AI keeps this run under its key and answers the key with this same failure, so a
+                // caller that wants it asked again needs a new key (a timeout or no answer above keeps the key: the run
+                // may still finish).
+                throw Object.assign(new IntegrationError(e.code === 'quota.exceeded' || e.code === 'govern.exceeded' ? 429 : 502, e.code || 'ai.run_failed', e.detail || e.message || `${task || workflow} ${run.status}`), { runFinished: true });
             }
             return {
                 output: run.output, runId: run.id, citations, model: run.model || null, provider: run.provider || null,
