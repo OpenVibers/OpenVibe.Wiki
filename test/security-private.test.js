@@ -5,10 +5,11 @@
  * discussion-visibility.test.js pin the rules and the machine surfaces; this suite covers the
  * class: it seeds a private space, and in a public space a private page, a members-only page, a
  * draft and an unpublished second revision, plus an AI proposal against the private page, each
- * with words found nowhere else. Then it GETs EVERY route the booted app has (listed from Express's
- * router stack, test/security-crawl.js), with those spaces, slugs, page ids, revision numbers and
- * the proposal id in every parameter, plus the machine surfaces (sitemaps, feeds, llms.txt, search),
- * as anonymous, a signed-in stranger and Network staff (who get no silent access to user spaces).
+ * with words found nowhere else. Then the shared route walker (openvibe-sdk/testing crawlRoutes) GETs
+ * EVERY route the booted app has (plus the ones it cannot see, test/security-walk.js), with those
+ * spaces, slugs, page ids, revision numbers and the proposal id in every parameter, once bare and once
+ * with a search query, as anonymous, a signed-in stranger and Network staff (who get no silent access
+ * to user spaces); the machine surfaces (sitemaps, feeds, llms.txt, search) are routes among them.
  * None of the words may appear (the members-only page's to anonymous: it is for any signed-in account). A viewer of the private space sees it (control), and the events
  * outbox carries none of it (the Search index gets tombstones, never the text).
  *
@@ -16,7 +17,8 @@
  */
 const assert = require('assert');
 const H = require('./helpers');
-const { getPaths, crawl } = require('./security-crawl');
+const { crawlRoutes } = require('openvibe-sdk/testing');
+const { walkable } = require('./security-walk');
 
 (async () => {
     const h = await H.boot();
@@ -64,30 +66,38 @@ const { getPaths, crawl } = require('./security-crawl');
         });
 
         await check('every GET route, page and machine surface: nothing of it reaches anonymous, a stranger or staff', async () => {
-            const values = (name) => {
+            const params = (name) => {
                 if (name === 'space') return ['vault', 'open', 'open', 'open'];
                 if (name === 'slug') return ['hidden-ledger-title', 'private-plans-title', 'draft-musings-title', 'members-page', 'open-page'];
                 if (name === 'n' || name === 'a' || name === 'b') return [1, 2, 1, 2, 2];
                 if (name === 'subject') return [owner.subject, friend];
-                return pageIds;
+                if (name === 'format') return ['atom', 'json'];
+                return [...pageIds, control.id];   // the open page last: its revision 2 is unpublished
             };
-            const paths = getPaths(h.app, values, {
-                // (Queries use parts of the words: a page may echo its own query back.)
-                query: 'q=ledger&space=vault&revision=2&from=1&to=2',
-                extra: ['/sitemap.xml', '/sitemaps/spaces.xml', '/sitemaps/pages-1.xml', '/feed.atom', '/feed.xml', '/feed.json', '/llms.txt', '/llms-full.txt', '/recent', '/updates',
-                    '/search?q=ledger', '/search?q=private-plans', '/search?q=draft-musings', '/search?q=Hidden+Ledger', '/api/v1/search?q=members-only',
-                    '/api/v1/search?q=ledger', '/api/v1/search?q=unpublished-revision', '/api/v1/search?q=proposal-secret',
-                    '/api/v1/spaces', '/s/vault', '/s/open', '/w/open/open-page/history', '/w/open/open-page/diff/1/2', '/w/open/open-page?revision=2',
-                    '/w/open/open-page/compare?a=1&b=2', `/api/v1/pages/${control.id}/revisions/2`, `/api/v1/pages/${control.id}/diff?from=1&to=2`],
-            });
-            const staffTok = H.userToken({ subject: H.subject(), username: 'staffer', role: 'admin' });
-            const strangerTok = H.userToken({ subject: H.subject(), username: 'stranger' });
+            const as = (subject, username, role = 'user') => { const token = H.userToken({ subject, username, role }); return { token, cookie: H.cookieFor(token) }; };
+            const identities = { anonymous: null, stranger: as(H.subject(), 'stranger'), staff: as(H.subject(), 'staffer', 'admin') };
             // A members page is for any signed-in account: only anonymous must not see it.
             const signedIn = Object.fromEntries(Object.entries(SECRET).filter(([k]) => k !== 'membersWords'));
-            const r = await crawl(h, H.req, paths, { anonymous: null, stranger: strangerTok, staff: staffTok }, (who) => (who === 'anonymous' ? SECRET : signedIn));
-            console.log(`    (${paths.length} paths × 3 people; answers ${JSON.stringify(r.statuses)})`);
-            assert.ok(r.answered >= paths.length * 2);
-            assert.deepStrictEqual(r.found, []);
+            const secrets = (who) => (who === 'anonymous' ? SECRET : signedIn);
+            // (The query uses parts of the words: a page may echo its own query back.)
+            for (const query of ['', 'q=ledger&space=vault&revision=2&from=1&to=2&a=1&b=2']) {
+                const r = (await crawlRoutes(walkable(h.app), { identities, secrets, fixtures: { params, query }, writes: false })).assert();
+                const unread = r.cells.filter((c) => c.outcome !== 'answered').map((c) => `${c.identity} ${c.path}: ${c.outcome}`);
+                assert.deepStrictEqual(unread, [], 'every request got an answer that could be read');
+                const leaks = r.cells.filter((c) => c.leaks.length).map((c) => `${c.identity} ${c.method} ${c.path} -> ${c.status}: ${c.leaks.join(', ')}`);
+                assert.deepStrictEqual(leaks, []);
+                console.log(`    (${r.cells.length} requests: ${r.routes.length} routes as 3 people${query ? ', with a query' : ''})`);
+            }
+            // The walk asks one query; the search is asked once for each kind of thing that is hidden.
+            for (const q of ['private-plans', 'draft-musings', 'Hidden Ledger', 'members-only', 'unpublished-revision', 'proposal-secret']) {
+                for (const p of ['/search', '/api/v1/search']) {
+                    for (const [who, id] of Object.entries(identities)) {
+                        const r = await H.req(h, 'GET', `${p}?q=${encodeURIComponent(q)}`, id ? { token: id.token, cookie: id.cookie } : {});
+                        const hits = Object.entries(secrets(who)).filter(([, w]) => r.text.includes(w)).map(([k]) => k);
+                        assert.deepStrictEqual(hits, [], `${who}: ${p}?q=${q} -> ${r.status}`);
+                    }
+                }
+            }
         });
 
         await check('public events and Search index documents carry none of it (internal events are first-party only)', async () => {

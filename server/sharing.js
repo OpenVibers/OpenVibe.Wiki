@@ -32,11 +32,16 @@ const FROM_SDK = { public: 'public', link: 'private', people: 'private', private
 
 const refOf = (id) => ({ service: SERVICE, kind: KIND, id: String(id) });
 
-/** Blog's viewer as the SDK wants it: a subject object, and the staff bit. */
+/**
+ * Blog's viewer as the SDK wants it: a subject object, and the staff bit. The staff bit is always false:
+ * Network staff are editorial (the staff map: the official spaces and the review queue), and they have no
+ * silent access to a user's space - so a share record of a page they do not own is not theirs to read
+ * either. The share API is not a way around the page.
+ */
 function shareViewer(v) {
     if (!v || !v.subject) return null;
-    if (String(v.subject).startsWith('usr_')) return { subject: { type: 'user', id: v.subject }, staff: !!v.staff };
-    if (String(v.subject).startsWith('gst_')) return { subject: { type: 'guest', id: v.subject }, staff: !!v.staff };
+    if (String(v.subject).startsWith('usr_')) return { subject: { type: 'user', id: v.subject }, staff: false };
+    if (String(v.subject).startsWith('gst_')) return { subject: { type: 'guest', id: v.subject }, staff: false };
     return null;
 }
 
