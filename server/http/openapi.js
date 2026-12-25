@@ -87,6 +87,20 @@ route('post', '/spaces', {
     } }),
     responses: { 201: json('The space', { type: 'object', required: ['space'], properties: { space: ref('Space') } }), ...errors() },
 });
+route('get', '/feed/public', {
+    operationId: 'listFeedPublic', summary: 'The newest published public pages, for Network\'s one feed reader', tags: ['feed'], security: ANONYMOUS,
+    description: 'Mounted by openvibe-shared/feed-source before the API limiter (see server/app.js): the newest published public pages under the same rules as /recent, normalised to the shared feed item shape. Public, CORS *, cached 60s with an ETag.',
+    parameters: [query('limit', { type: 'integer', minimum: 1, maximum: 100, default: 50 }, 'How many items (1-100, default 50)')],
+    responses: { 200: json('The feed list', { type: 'object', required: ['site', 'site_name', 'items', 'generated_at'], properties: {
+        site: str(), site_name: str(), generated_at: str({ format: 'date-time' }),
+        items: arrayOf({ type: 'object', required: ['id', 'type', 'kind', 'title', 'url', 'at'], properties: {
+            id: str(), type: str(), kind: str(), title: str(), text: str(), url: str({ format: 'uri' }),
+            picture: str({ format: 'uri' }), at: str({ format: 'date-time' }),
+            actor: { type: 'object', properties: { subject: str(), name: str() } },
+            counts: { type: 'object', additionalProperties: { type: 'integer' } },
+        } }),
+    } }), ...errors([503]) },
+});
 route('get', '/spaces/{space}', {
     operationId: 'getSpace', summary: 'A space and its page tree', tags: ['spaces'], security: ANONYMOUS, parameters: [SPACE],
     responses: { 200: json('The space and its tree', { type: 'object', required: ['space', 'pages'], properties: { space: ref('Space'), pages: arrayOf(ref('PageTree')) } }), ...errors([400, 401, 404, 429]) },
