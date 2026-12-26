@@ -220,7 +220,7 @@ function home({ spaces, recent, shelves = new Map(), stats = null, linked = [], 
             : html`${blocks.map(groupHtml)}`;
         const lede = `${s.description ? `${s.description.replace(/\.?\s*$/, '.')} ` : ''}${plural(shelf.total, 'page')}${day ? `, updated ${day}` : ''}.`;
         return html`<section class="sc-sec wk-h-shelf" id="inside-${s.slug}" aria-labelledby="wk-in-${s.slug}"><h2 id="wk-in-${s.slug}">The ${s.name} wiki</h2><p class="sc-lede">${lede}</p>
-${shelf.root ? html`<p class="wk-h-root"><a href="${wpath(s, shelf.root.page)}"><b>Start with ${shelf.root.page.title}</b>${shelf.root.summary ? html`<span>${shelf.root.summary}</span>` : ''}</a></p>` : ''}
+${shelf.root ? html`<p class="wk-h-root"><a href="${wpath(s, shelf.root.page)}"${viewAttrs(s, shelf.root.page, viewCounts)}><b>Start with ${shelf.root.page.title}</b>${shelf.root.summary ? html`<span>${shelf.root.summary}</span>` : ''}${countable(s, shelf.root.page) ? html`<span class="wk-h-vc">${viewPlace(s, shelf.root.page)}</span>` : ''}</a></p>` : ''}
 ${body}<p class="wk-more"><a href="/s/${e(s.slug)}">Every page of ${s.name}, as a tree</a></p></section>`;
     });
     // The numbers beside the hero: public wikis and pages only, and only the ones there are.

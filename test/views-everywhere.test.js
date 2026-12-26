@@ -78,8 +78,9 @@ const links = (text, page) => (text.match(new RegExp(`href="/w/[^"/]+/${page.slu
         const shedPage = await made(hidden, 'Shed bed');
         const notes = await h.svc.findPage((await h.svc.findSpace('openvibe')).id, 'openvibe-notes');
         const live = await h.svc.findPage((await h.svc.findSpace('openvibe')).id, 'openvibe-live');
+        const root = await h.svc.findPage((await h.svc.findSpace('openvibe')).id, 'openvibe');
         const quiet = [members, priv, draft, shedPage];
-        known = new Map([[open.id, 42], [notes.id, 1234]]);
+        known = new Map([[open.id, 42], [notes.id, 1234], [root.id, 77]]);
 
         const noneForQuiet = (text, where) => {
             for (const p of quiet) assert.ok(!text.includes(`wiki:page:${p.id}`), `${where}: ${p.title} has no ref and says nothing`);
@@ -99,6 +100,15 @@ const links = (text, page) => (text.match(new RegExp(`href="/w/[^"/]+/${page.slu
         assert.ok(shelfNotes.includes('<span class="wk-h-host wk-h-vc"> <span class="wk-vc" data-ov-view-count></span></span>'), 'a card without a domain keeps its place');
         const shelfLive = counted(r.text, live, 'home').find((el) => el.startsWith('<a class="sc-card wk-h-card"'));
         assert.ok(/<span class="wk-h-host"><span class="wk-h-dom">openvibe\.<wbr>live<\/span> <span class="wk-vc" data-ov-view-count><\/span><\/span>/.test(shelfLive) && !shelfLive.includes('data-ov-views='), 'an unknown number is left out, never 0');
+        // The official shelf's "Start with…" card: its own ref, number and place, inside .wk-h-root (a count of the same
+        // article elsewhere on the home cannot stand in for it).
+        const rootAt = r.text.indexOf('<p class="wk-h-root">');
+        assert.ok(rootAt >= 0, 'the shelf has its root card');
+        const rootCard = elementAt(r.text, rootAt);
+        assert.ok(rootCard.includes('Start with OpenVibe'), rootCard);
+        assert.ok(rootCard.includes(`<a href="/w/openvibe/openvibe" data-ov-view="wiki:page:${root.id}" data-ov-views="77">`), `the root card carries its ref and the number read: ${rootCard}`);
+        assert.strictEqual((rootCard.match(/data-ov-view-count/g) || []).length, 1, 'the root card has its one count place');
+        assert.ok(rootCard.includes('<span class="wk-h-vc"> <span class="wk-vc" data-ov-view-count></span></span>'), rootCard);
         assert.ok(counted(r.text, notes, 'home').some((el) => el.startsWith('<li') && el.includes('Linked from')), 'most linked carries it');
         assert.ok(counted(r.text, open, 'home').some((el) => el.includes('data-ov-views="42"') && el.includes('in Garden')), 'recently revised carries it');
         assert.ok(!r.text.includes('data-ov-view-open'), 'the home opens no item');
