@@ -1,7 +1,7 @@
 'use strict';
 /**
- * The Wiki view enhancer: shared OpenVibeViews tears down its page-open tracking on pagehide, so a persisted pageshow
- * (browser back/forward cache) must start it again; the browser never asks Media for real numbers by itself.
+ * The Wiki view enhancer only hands the shared sheet the owner's real numbers: shared ov-views.js opens the page from
+ * <main data-ov-view-open> and draws the public number, so this script never opens a page or asks Media anything.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -9,26 +9,22 @@ const path = require('path');
 const vm = require('vm');
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'wiki-views.js'), 'utf8');
-const REF = { service: 'wiki', kind: 'page', id: 'pg_01JAB2C3D4E5F6G7H8J9K0MNPQ', site: 'wiki', creator: 'usr_01JAB2C3D4E5F6G7H8J9K0MNPQ' };
+const REF = { service: 'wiki', kind: 'page', id: 'pg_01JAB2C3D4E5F6G7H8J9K0MNPQ', site: 'wiki' };
 
 function load({ views = null, real = null } = {}) {
     const calls = { open: [], counts: [], countEl: [] };
-    const windowListeners = {};
     const documentListeners = {};
     const count = {
         getAttribute(name) {
-            if (name === 'data-wk-views') return views == null ? null : String(views);
+            if (name === 'data-ov-views') return views == null ? null : String(views);
             if (name === 'data-wk-real-counts') return real == null ? null : JSON.stringify(real);
+            if (name === 'data-wk-ref') return real == null ? null : JSON.stringify(REF);
             return null;
         },
     };
-    const root = {
-        getAttribute(name) { return name === 'data-wk-open-ref' ? JSON.stringify(REF) : null; },
-        querySelector(sel) { return sel === '[data-wk-view-count]' ? count : null; },
-    };
     const document = {
         readyState: 'complete',
-        querySelector(sel) { return sel === '[data-wk-open-ref]' ? root : null; },
+        querySelector(sel) { return sel === '[data-wk-real-counts]' && real != null ? count : null; },
         addEventListener(name, fn) { (documentListeners[name] || (documentListeners[name] = [])).push(fn); },
     };
     const window = {
@@ -37,33 +33,26 @@ function load({ views = null, real = null } = {}) {
             counts(refs, opts) { calls.counts.push({ refs, opts }); return Promise.resolve({}); },
             countEl(el, ref, c) { calls.countEl.push({ el, ref, c }); },
         },
-        addEventListener(name, fn) { (windowListeners[name] || (windowListeners[name] = [])).push(fn); },
+        addEventListener() {},
     };
     const ctx = vm.createContext({ window, document, setTimeout, clearTimeout, console });
     vm.runInContext(code, ctx, { filename: 'wiki-views.js' });
-    return { calls, windowListeners, documentListeners };
+    return { calls, documentListeners };
 }
 
-(async () => {
-    const first = load();
-    assert.strictEqual(first.calls.open.length, 1, 'the page open is tracked on load');
-    assert.strictEqual(first.calls.counts.length, 1, 'a missing server count asks the public counts endpoint');
-    assert.strictEqual(first.calls.counts[0].opts, undefined, 'the browser never asks Media for real numbers');
-    for (const fn of first.windowListeners.pageshow || []) fn({ persisted: false });
-    assert.strictEqual(first.calls.open.length, 1, 'a normal pageshow does not double count');
-    for (const fn of first.windowListeners.pageshow || []) fn({ persisted: true });
-    assert.strictEqual(first.calls.open.length, 2, 'a page restored from history resumes open tracking');
-    assert.strictEqual(first.calls.open[1].id, REF.id);
+const plain = load({ views: 12 });
+assert.strictEqual(plain.calls.open.length, 0, 'the wiki never opens a page itself: shared does it from <main>');
+assert.strictEqual(plain.calls.counts.length + plain.calls.countEl.length, 0, 'a reader who is not the owner is left to shared');
 
-    const warm = load({ views: 12 });
-    assert.strictEqual(warm.calls.open.length, 1);
-    assert.strictEqual(warm.calls.counts.length, 0, 'a server-rendered count needs no count fetch');
-    assert.strictEqual(warm.calls.countEl.length, 1);
-    assert.strictEqual(JSON.stringify(warm.calls.countEl[0].c), JSON.stringify({ views: 12 }));
-    assert.strictEqual('real' in warm.calls.countEl[0].c, false);
+const owner = load({ views: 12, real: { people: 5 } });
+assert.strictEqual(owner.calls.open.length, 0);
+assert.strictEqual(owner.calls.counts.length, 0, 'the browser never asks Media for real numbers');
+assert.strictEqual(JSON.stringify(owner.calls.countEl[0].c), JSON.stringify({ views: 12, real: { people: 5 } }), 'verified owner real numbers reach the shared sheet');
+for (const fn of owner.documentListeners['ov:boost:load'] || []) fn();
+assert.strictEqual(owner.calls.open.length, 0, 'a Boost move opens nothing here either');
+assert.strictEqual(owner.calls.countEl.length, 2, 'a Boost move to an owner page draws its sheet again');
 
-    const owner = load({ views: 12, real: { people: 5 } });
-    assert.strictEqual(JSON.stringify(owner.calls.countEl[0].c), JSON.stringify({ views: 12, real: { people: 5 } }), 'verified owner real numbers reach the shared sheet');
-    assert.strictEqual(owner.calls.counts.length, 0);
-    console.log('wiki view script: pageshow resume and no browser real requests ok');
-})().catch((e) => { console.error(e); process.exit(1); });
+const unknown = load({ views: null, real: { people: 5 } });
+assert.strictEqual(unknown.calls.countEl.length, 0, 'no public number read: nothing drawn, never a 0');
+assert.ok(!/\.open\s*\(/.test(code), 'the script holds no call of OpenVibeViews.open');
+console.log('wiki view script: owner sheet only, no own opens ok');

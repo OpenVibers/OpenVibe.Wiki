@@ -24,6 +24,8 @@ const refKey = (ref) => `${ref.service}:${ref.kind}:${ref.id}`;
 // The browser ref carries no `creator`: real Wiki numbers are restricted to the trusted Wiki service token until
 // Media can verify ownership itself; ownership here is always checked server-side against the database.
 const openRef = (page) => ({ ...pageRef(page), site: SERVICE });
+/** The ref as the shared markup names it: data-ov-view="wiki:page:<id>". */
+const viewKey = (page) => refKey(pageRef(page));
 
 const aiCrawlerNames = [...new Set(seo.AI_AND_SEARCH_BOTS || [])].sort((a, b) => b.length - a.length);
 const AI_CRAWLER_RE = aiCrawlerNames.length
@@ -162,6 +164,21 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         return { ref: openRef(page), views, real, owner };
     }
 
+    /**
+     * Public views for a list's pages (Map page id → number), within one 250 ms budget per render. The caller passes only
+     * the pages wiki/access.js countable() lets through: no other page is ever asked about.
+     */
+    async function listViews(pages) {
+        pages = (pages || []).filter((p) => p && p.id != null);
+        const out = new Map();
+        if (!pages.length) return out;
+        const budget = { deadline: performance.now() + STATS_BUDGET_MS, exhausted: false };
+        let map;
+        try { map = await publicViews(pages.map((p) => ({ id: p.id })), { budget }); } catch { return out; }
+        for (const p of pages) if (map.has(viewKey(p))) out.set(String(p.id), map.get(viewKey(p)));
+        return out;
+    }
+
     // Crawler page reads (views plan): a crawler fetching a published public wiki page is one bot view
     // in Media's store, posted by the Wiki server with its own service token (how: 'bot', agent, 0 s).
     // Media adds it to the public views only, never to real people. One accepted request per agent,
@@ -238,7 +255,7 @@ function createPageViews({ config, fetchImpl = globalThis.fetch, tokens = null, 
         } catch { return false; }
     }
 
-    return { publicViews, realView, decorate, noteBotView };
+    return { publicViews, realView, decorate, listViews, noteBotView };
 }
 
-module.exports = { createPageViews, pageRef, openRef, refKey, crawlerAgent, STATS_BUDGET_MS, BOT_VIEW_GAP_MS, BOT_MAX_KEYS };
+module.exports = { createPageViews, pageRef, openRef, refKey, viewKey, crawlerAgent, STATS_BUDGET_MS, BOT_VIEW_GAP_MS, BOT_MAX_KEYS };

@@ -32,7 +32,7 @@ function frameOf(html, where) {
     assert.ok(body.includes('id="ov-footer"'), `${where}: the server-rendered footer`);
     assert.ok(body.includes('OpenVibeFooter.init(window.__OV_PAGE.footer)'), `${where}: the footer is initialised`);
     assert.ok(body.includes('<header class="wk-bar">'), `${where}: the site header`);
-    assert.ok(body.includes('<main id="main" class="wk-main">'), `${where}: the swappable <main>`);
+    assert.ok(/<main id="main" class="wk-main"(?: data-ov-view-open="wiki:page:[A-Za-z0-9_-]+")?>/.test(body), `${where}: the swappable <main>`);
     assert.ok(body.includes('"loginUrl":"/auth/login?next={path}"'), `${where}: the navbar signs in through the {path} template`);
     return { head, body };
 }
