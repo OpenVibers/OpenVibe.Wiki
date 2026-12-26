@@ -87,6 +87,16 @@ table { border-collapse: collapse; }
   .wk-history td:nth-child(n+4)::before { content: attr(data-label) " "; font-size: 12px; opacity: .7; margin-right: 4px; }
 }
 .wk-tree { padding-left: 1.2em; }
+/* Views (shared ov-views.js fills [data-ov-view-count]): in the meta line, after a dot; no number, no dot, no line more. */
+.wk-vc:not(:empty)::before { content: '·'; }
+.wk-h-vc .wk-vc::before { content: none; }
+.wk-tree .wk-vc { color: var(--wk-muted); }
+.wk-h-host:has(.wk-vc) { display: flex; gap: .35em; white-space: nowrap; }
+.wk-h-host:has(.wk-vc) .wk-h-dom { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-h-host:has(.wk-vc) wbr { display: none; }
+.wk-h-host .wk-vc { flex: none; }
+.wk-h-card > span:last-child { min-width: 0; }
+.wk-h-vc:not(:has(.wk-vc:not(:empty))) { display: none; }
 /* The home: space cards, the empty community state, the recent list. */
 .wk-spaces { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
 .wk-space { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 14px 16px; border: 1px solid var(--wk-line); border-radius: 12px; background: var(--wk-panel); color: var(--wk-text); text-decoration: none; }
@@ -135,7 +145,7 @@ main .wk-h-panel-h { margin: 0 0 12px; padding: 0; border: 0; font-size: 1rem; }
 .wk-h-search input { flex: 1; min-width: 0; }
 .wk-h-root a { display: block; padding: 14px 16px; border: 1px solid var(--wk-accent); border-radius: 14px; background: color-mix(in srgb, var(--wk-accent) 8%, var(--wk-panel)); color: var(--wk-text); text-decoration: none; }
 .wk-h-root b { display: block; }
-.wk-h-root span { display: block; color: var(--wk-muted); font-size: 15px; }
+.wk-h-root a > span { display: block; color: var(--wk-muted); font-size: 15px; }
 .wk-h-group { margin-top: 22px; }
 main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 10px; font-size: 1.05rem; }
 .wk-h-group h3 span { font-size: 13px; font-weight: 500; color: var(--wk-muted); }

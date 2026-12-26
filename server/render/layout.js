@@ -115,7 +115,7 @@ function renderPage(o) {
     const who = actor.kind === 'user'
         ? `<span class="wk-who">Signed in as ${esc((actor.user && (actor.user.display_name || actor.user.username)) || 'you')}</span> <a href="/auth/logout?next=${encodeURIComponent(o.path || '/')}">Sign out</a>`
         : `<a href="/auth/login?next=${encodeURIComponent(o.path || '/')}">Sign in with OpenVibe</a>`;
-    return layout.renderDocument({
+    const doc = layout.renderDocument({
         site: 'wiki',
         siteName: SITE_NAME,
         lang: 'en',
@@ -146,11 +146,17 @@ function renderPage(o) {
         body: o.body,
         // The page names its Markdown twin (openvibe-shared/agent-layer) and the site's llms.txt.
         head: [feedLinks,
-            o.viewScripts ? `<script src="${serve.url('ov-views.js')}" defer></script>\n<script src="${asset('js/wiki-views.js')}" defer></script>` : '',
+            // The shared client counts the open by itself (<main data-ov-view-open>); wiki-views.js only hands it the owner's real numbers.
+            o.viewOpen ? `<script src="${serve.url('ov-views.js')}" defer></script>` : '',
+            o.viewOpen && o.viewReal ? `<script src="${asset('js/wiki-views.js')}" defer></script>` : '',
             o.blocksCss ? `<link rel="stylesheet" href="${asset('css/blocks.css')}">\n<link rel="stylesheet" href="${asset('css/wiki.css')}">` : '',
             ...(o.blocksCss ? (o.styles || []).map((name) => `<link rel="stylesheet" href="${esc(serve.url(name))}">`) : []),
             hasTwin ? seo.linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).head : '', o.head].filter(Boolean).join('\n'),
     });
+    // A page that shows one public item says so on its <main> (openvibe-shared 4.532.0 ov-views.js opens it once, also
+    // after a Boost move, and stops it when the page is left). openvibe-publishing's layout has no attribute for it.
+    if (!o.viewOpen || !/^wiki:page:[A-Za-z0-9_-]{1,100}$/.test(o.viewOpen)) return doc;
+    return doc.replace(`<main id="main" class="wk-main">`, `<main id="main" class="wk-main" data-ov-view-open="${o.viewOpen}">`);
 }
 
 module.exports = { renderPage, asset, setRelease, SITE_NAME, DEFAULT_DESCRIPTION, AI_SUMMARY, NETWORK_URL, assetVersion };

@@ -53,7 +53,7 @@ const ld = (text) => [...text.matchAll(/<script type="application\/ld\+json">([\
         // Most linked: Network (from three pages), then Live (two), then Publishing (one).
         const linked = await h.svc.mostLinked(6);
         assert.deepStrictEqual(linked.map((x) => [x.page.title, x.links]), [['OpenVibe.Network', 3], ['OpenVibe.Live', 2], ['OpenVibe.Publishing', 1]]);
-        assert.match(text, /OpenVibe\.Network<\/a><span class="wk-h-count">Linked from 3 pages<\/span>/);
+        assert.match(text, /OpenVibe\.Network<\/a><span class="wk-h-count">Linked from 3 pages <span class="wk-vc" data-ov-view-count><\/span><\/span>/);
 
         // Recently revised, the questions, the links around the site, the start-here link.
         assert.ok(text.includes('>Recently revised<') && text.includes('revision 1'));

@@ -43,6 +43,15 @@ function effectiveVisibility(space, page) {
     return page ? strictest(space.visibility, page.visibility) : space.visibility;
 }
 
+/**
+ * The one rule for which pages are counted and show a view number (the article, every list and the search): a
+ * published page that everyone may read. A members, VIP, private or link-only page, a draft and a deleted wiki say
+ * nothing, to anyone (page-views.js, render/views.js).
+ */
+function countable(space, page) {
+    return !!(space && page && page.id != null && !space.deleted_at && page.state === 'published' && effectiveVisibility(space, page) === 'public');
+}
+
 function createAccess(db, { vip = null } = {}) {
     const rolesOfSubject = db.prepare('SELECT space_id, role FROM wiki_permissions WHERE subject = ?');
     const rolesOfSpace = db.prepare('SELECT subject, role FROM wiki_permissions WHERE space_id = ?');
@@ -180,4 +189,4 @@ function createAccess(db, { vip = null } = {}) {
     return api;
 }
 
-module.exports = { createAccess, effectiveVisibility, strictest, vipResource, VISIBILITIES, RANK };
+module.exports = { createAccess, effectiveVisibility, countable, strictest, vipResource, VISIBILITIES, RANK };

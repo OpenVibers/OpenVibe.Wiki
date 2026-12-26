@@ -6,7 +6,7 @@ const root = path.join(__dirname, '..');
 const views = fs.readFileSync(path.join(root, 'server/render/views.js'), 'utf8');
 const layout = fs.readFileSync(path.join(root, 'server/render/layout.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/css/wiki.css'), 'utf8');
-assert.match(views, /<span class="wk-recent-meta">revision \$\{String\(r\.page\.published_revision\)\} · \$\{r\.space\.name\} · \$\{t\(r\.page\.revision_published_at\)\}<\/span>/);
+assert.match(views, /<span class="wk-recent-meta">revision \$\{String\(r\.page\.published_revision\)\} · \$\{r\.space\.name\} · \$\{t\(r\.page\.revision_published_at\)\}\$\{viewPlace\(r\.space, r\.page\)\}<\/span>/);
 assert.match(views, /return space && space\.name && title === space\.name \? `\$\{title\} article` : title;/);
 assert.match(views, /facts\.map\(\(f, i\) => html`<span>\$\{i \? html`<span aria-hidden="true"> · <\/span>` : ''\}\$\{f\}<\/span>`\)/);
 assert.ok(layout.includes('data-ov-trending="off"'), 'wiki search keeps its own placeholder');
