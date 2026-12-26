@@ -12,12 +12,24 @@ const { infoboxToText, mediaRefs } = require('../wiki/content');
 const { pickBlock, foldBlock } = require('./short');
 const { DEFAULT_DESCRIPTION } = require('./layout');
 const reviewKind = require('../wiki/review-kind');
-const { effectiveVisibility } = require('../wiki/access');
+const { effectiveVisibility, countable } = require('../wiki/access');
+const { viewKey } = require('../page-views');
 
 const { html, raw } = ssr;
 const t = (v) => raw(ssr.timeTag(v));
 const e = encodeURIComponent;
 const attrJson = (v) => String(JSON.stringify(v)).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;');
+/**
+ * Views on every list (the owner, 12-25): a card of a countable page carries its one ref, data-ov-view="wiki:page:<id>",
+ * and the number when the server read it (data-ov-views); openvibe-shared ov-views.js counts its impression and fills
+ * the place in its meta line with the eye and the number. Any other page gets neither.
+ */
+const viewAttrs = (space, page, known) => {
+    if (!countable(space, page)) return '';
+    const n = known && known.get(String(page.id));
+    return raw(` data-ov-view="${viewKey(page)}"${Number.isFinite(n) ? ` data-ov-views="${String(Math.max(0, Math.floor(n)))}"` : ''}`);
+};
+const viewPlace = (space, page) => (countable(space, page) ? raw(' <span class="wk-vc" data-ov-view-count></span>') : '');
 /** A chip's id: the name, safe to put in an id. */
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 // One set of audience words for the wiki, its default for new pages and each page (plan 235, 12-22): the wiki said Public
@@ -164,7 +176,7 @@ const FAQ = [
     { q: 'How do I follow changes?', a: 'The whole site and each public wiki have Atom and JSON feeds, and signed-in readers can watch a page. Every public page is also served as JSON: add .json to its address.' },
 ];
 
-function home({ spaces, recent, shelves = new Map(), stats = null, linked = [], groups = null, generated = [], actor, rules = [] }) {
+function home({ spaces, recent, shelves = new Map(), stats = null, linked = [], groups = null, generated = [], actor, rules = [], viewCounts = null }) {
     const official = spaces.filter((s) => s.kind === 'official');
     const user = spaces.filter((s) => s.kind === 'user');
     const signedIn = !!(actor && actor.subject);
@@ -173,7 +185,7 @@ function home({ spaces, recent, shelves = new Map(), stats = null, linked = [], 
         const shelf = shelves.get(s.id);
         return html`<li><a class="wk-space" href="/s/${e(s.slug)}"><b>${s.name}</b>${s.visibility !== 'public' ? html` <span class="wk-tag">${s.visibility}</span>` : ''}${s.description ? html`<span class="wk-space-text">${s.description}</span>` : ''}${shelf && shelf.total ? html`<span class="wk-space-meta">${String(shelf.total)} page${shelf.total === 1 ? '' : 's'}${shelf.updated ? html` · updated ${t(shelf.updated)}` : ''}</span>` : ''}</a></li>`;
     };
-    const pageCard = (s, { page, summary, domain }) => html`<a class="sc-card wk-h-card" href="${wpath(s, page)}">${ringTile(page.slug)}<span><b>${dotBreaks(page.title)}</b>${summary ? html`<small>${summary}</small>` : ''}${domain ? html`<span class="wk-h-host">${dotBreaks(domain)}</span>` : ''}</span></a>`;
+    const pageCard = (s, { page, summary, domain }) => html`<a class="sc-card wk-h-card" href="${wpath(s, page)}"${viewAttrs(s, page, viewCounts)}>${ringTile(page.slug)}<span><b>${dotBreaks(page.title)}</b>${summary ? html`<small>${summary}</small>` : ''}${domain ? html`<span class="wk-h-host"><span class="wk-h-dom">${dotBreaks(domain)}</span>${viewPlace(s, page)}</span>` : html`<span class="wk-h-host wk-h-vc">${viewPlace(s, page)}</span>`}</span></a>`;
     // Each official wiki with pages: its pages one level down as cards, shelved by the Frame's site groups when the
     // Network has told us them (a page's domain → the launcher's group), else one grid.
     const shelved = official.filter((s) => shelves.get(s.id) && shelves.get(s.id).pages.length);
@@ -244,8 +256,8 @@ ${stats && stats.pages ? html`<dl class="wk-h-stats">${tiles.slice(0, 4).map(([k
         return raw(pickBlock({ key, label, head, panes: list }));
     };
     const linkedPane = linked.length ? { id: 'linked', label: 'Most linked pages', html: String(html`<section class="sc-sec" aria-labelledby="wk-linked-h"><h2 id="wk-linked-h">Most linked pages</h2><p class="sc-lede">The pages other pages point to most often: a good place to start reading.</p>
-<ol class="wk-h-rank">${linked.map((x) => html`<li><a href="${wpath(x.space, x.page)}">${x.page.title}</a><span class="wk-h-count">Linked from ${plural(x.links, 'page')}</span>${x.rev && x.rev.fields && x.rev.fields.summary ? html`<p>${x.rev.fields.summary}</p>` : ''}</li>`)}</ol></section>`) } : null;
-    const recentPane = recent.length ? { id: 'recent', label: 'Recently revised', html: String(html`<section class="sc-sec" aria-labelledby="wk-recent-h"><h2 id="wk-recent-h">Recently revised</h2><ul class="wk-recent">${recent.map((r) => html`<li><span><a href="${wpath(r.space, r.page)}">${r.page.title}</a> <span class="wk-muted">in ${r.space.name} · revision ${String(r.page.published_revision)}</span></span> <span class="wk-muted">${t(r.page.revision_published_at)}</span></li>`)}</ul>
+<ol class="wk-h-rank">${linked.map((x) => html`<li${viewAttrs(x.space, x.page, viewCounts)}><a href="${wpath(x.space, x.page)}">${x.page.title}</a><span class="wk-h-count">Linked from ${plural(x.links, 'page')}${viewPlace(x.space, x.page)}</span>${x.rev && x.rev.fields && x.rev.fields.summary ? html`<p>${x.rev.fields.summary}</p>` : ''}</li>`)}</ol></section>`) } : null;
+    const recentPane = recent.length ? { id: 'recent', label: 'Recently revised', html: String(html`<section class="sc-sec" aria-labelledby="wk-recent-h"><h2 id="wk-recent-h">Recently revised</h2><ul class="wk-recent">${recent.map((r) => html`<li${viewAttrs(r.space, r.page, viewCounts)}><span><a href="${wpath(r.space, r.page)}">${r.page.title}</a> <span class="wk-muted">in ${r.space.name} · revision ${String(r.page.published_revision)}${viewPlace(r.space, r.page)}</span></span> <span class="wk-muted">${t(r.page.revision_published_at)}</span></li>`)}</ul>
 <p class="wk-more"><a href="/recent">All recent changes</a> · <a href="/feed.atom">Atom</a> · <a href="/feed.json">JSON Feed</a></p></section>`) } : null;
     const officialPane = unshelved.length ? { id: 'official', label: 'Official wikis', html: String(html`<section class="sc-sec" aria-labelledby="wk-official"><h2 id="wk-official">Official wikis</h2><ul class="wk-spaces">${unshelved.map(card)}</ul></section>`) } : null;
     const communityPane = user.length ? { id: 'community', label: 'Community wikis', html: String(html`<section class="sc-sec" aria-labelledby="wk-community"><h2 id="wk-community">Community wikis</h2><ul class="wk-spaces">${user.map(card)}</ul></section>`) } : null;
@@ -397,19 +409,20 @@ function homeJsonLd({ shelves = new Map(), spaces = [], baseUrl }) {
     return out;
 }
 
-function treeHtml(nodes, space) {
+function treeHtml(nodes, space, known = null) {
     if (!nodes.length) return '';
-    return html`<ul class="wk-tree">${nodes.map((n) => html`<li><a href="${wpath(space, n.page)}">${n.page.title}</a>${n.page.state !== 'published' ? html` <span class="wk-tag">${n.page.state}</span>` : ''}${n.page.visibility !== 'public' ? html` <span class="wk-tag">${n.page.visibility}</span>` : ''}${treeHtml(n.children, space)}</li>`)}</ul>`;
+    // The ref and the number sit on the row's own line, never on the <li> that also holds its subpages.
+    return html`<ul class="wk-tree">${nodes.map((n) => html`<li><span class="wk-tree-row"${viewAttrs(space, n.page, known)}><a href="${wpath(space, n.page)}">${n.page.title}</a>${n.page.state !== 'published' ? html` <span class="wk-tag">${n.page.state}</span>` : ''}${n.page.visibility !== 'public' ? html` <span class="wk-tag">${n.page.visibility}</span>` : ''}${viewPlace(space, n.page)}</span>${treeHtml(n.children, space, known)}</li>`)}</ul>`;
 }
 
-function spacePage({ space, tree, canEdit, canManage, proposals }) {
+function spacePage({ space, tree, canEdit, canManage, proposals, viewCounts = null }) {
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: space.name }])}
 <section><h1>${space.name}</h1>
 <p class="wk-muted">${space.kind === 'official' ? 'Official wiki' : 'Community wiki'} · ${VIS_LABEL[space.visibility]}</p>
 ${space.description ? html`<p>${space.description}</p>` : ''}
 ${canEdit ? html`<p class="wk-actions">${raw(kit.button({ href: `/s/${e(space.slug)}/new`, label: 'New page', icon: 'plus' }))}${canManage ? html` ${raw(kit.button({ href: `/s/${e(space.slug)}/import`, label: 'Import pages', icon: 'upload', kind: 'quiet' }))} ${raw(kit.button({ href: `/s/${e(space.slug)}/settings`, label: 'Wiki settings', icon: 'gear', kind: 'quiet' }))}` : ''}</p>` : ''}
 ${proposals && proposals.length ? html`<p class="wk-notice wk-info" role="status" data-proposals-wait>${proposalsWaiting(proposals.length)} None is published until a person approves it. ${PROPOSALS_SCOPE} ${raw(kit.button({ href: `/s/${e(space.slug)}/proposals`, label: 'Review them', kind: 'quiet' }))}</p>` : ''}
-<h2>Pages</h2>${tree.length ? raw(treeHtml(tree, space)) : raw(kit.empty({ icon: 'book', title: 'No pages yet', text: canEdit ? 'Write the first page: a title, a few lines, and the wiki starts.' : 'The first page appears here once someone writes it.', action: canEdit ? { href: `/s/${e(space.slug)}/new`, label: 'Write the first page', icon: 'plus' } : null }))}
+<h2>Pages</h2>${tree.length ? raw(treeHtml(tree, space, viewCounts)) : raw(kit.empty({ icon: 'book', title: 'No pages yet', text: canEdit ? 'Write the first page: a title, a few lines, and the wiki starts.' : 'The first page appears here once someone writes it.', action: canEdit ? { href: `/s/${e(space.slug)}/new`, label: 'Write the first page', icon: 'plus' } : null }))}
 ${space.visibility === 'public' ? html`<p class="wk-muted">Follow this wiki: <a href="/s/${e(space.slug)}/feed.atom" type="application/atom+xml">Atom</a> · <a href="/s/${e(space.slug)}/feed.json" type="application/feed+json">JSON Feed</a></p>` : ''}
 </section>`;
 }
@@ -551,8 +564,8 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
-    const viewAttr = pageViews ? raw(` data-wk-open-ref='${attrJson(pageViews.ref)}'`) : '';
-    const viewMeta = pageViews ? html`<span class="wk-views" data-wk-view-count data-wk-ref='${raw(attrJson(pageViews.ref))}'${pageViews.views != null ? raw(` data-wk-views="${String(pageViews.views)}"`) : ''}${pageViews.real ? raw(` data-wk-real-counts='${attrJson(pageViews.real)}'`) : ''}>${pageViews.views != null ? `${Number(pageViews.views).toLocaleString('en-US')} view${Number(pageViews.views) === 1 ? '' : 's'}` : ''}</span> · ` : null;
+    // The page's open is its <main data-ov-view-open> (render/layout.js); here is its number, the shared place for it.
+    const viewMeta = pageViews ? html`<span class="wk-views" data-ov-view-count="${viewKey(page)}"${pageViews.views != null ? raw(` data-ov-views="${String(pageViews.views)}"`) : ''}${pageViews.real ? raw(` data-wk-ref='${attrJson(pageViews.ref)}' data-wk-real-counts='${attrJson(pageViews.real)}'`) : ''}>${pageViews.views != null ? `${Number(pageViews.views).toLocaleString('en-US')} view${Number(pageViews.views) === 1 ? '' : 's'}` : ''}</span> · ` : null;
     const trail = [{ name: 'Wiki', url: '/' }, { name: space.name, url: `/s/${e(space.slug)}` }];
     if (v.parent) trail.push({ name: pageCrumbTitle(space, v.parent), url: wpath(space, v.parent) });
     trail.push({ name: pageCrumbTitle(space, page, rev.fields.title || page.title) });
@@ -574,15 +587,15 @@ function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolv
         if (site) actions[0] = html`${actions[0]} <button data-ov-save data-site="${site}" data-kind="page" data-id="${String(page.id)}" data-title="${title}" data-url="${shareUrl}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`;
     }
     return html`${crumbs(trail)}
-<article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}"${viewAttr}>
+<article class="wk-article" data-page-id="${page.id}" data-revision="${String(rev.number)}">
 <header><h1>${title}</h1><nav class="wk-actions" aria-label="Page actions">${actions.map((a) => html`<span class="wk-act">${a}</span>`)}</nav></header>
 ${banners}
 ${raw(infoboxHtml(v.infobox, resolve, outRel(space), { media: (id) => { const a = v.attachments.find((x) => x.mediaId === id); return a && mediaUrl ? figureHtml(a, { urlFor: mediaUrl, unavailableText: UNAVAILABLE[a.brokenReason] || UNAVAILABLE.not_found }) : null; } }))}
 <div class="wk-content">${raw(contentHtml)}</div>
 ${raw(mediaHtml(v.attachments, mediaUrl, new Set([...mediaRefs(v.revision.content), ...v.infobox.filter((x) => x.type === 'media').map((x) => x.value)])))}
 ${raw(citationsHtml(v.citations, `${base}/sources${v.isPublishedRevision ? '' : `?rev=${rev.number}`}`, outRel(space)))}
-${v.children.length ? html`<section><h2>Subpages</h2><ul>${v.children.map((c) => html`<li><a href="${wpath(space, c)}">${c.title}</a></li>`)}</ul></section>` : ''}
-${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.map((b) => html`<li><a href="${wpath(b.space, b.page)}">${b.page.title}</a>${b.space.id !== space.id ? html` <span class="wk-muted">(${b.space.name})</span>` : ''}</li>`)}</ul></section>` : ''}
+${v.children.length ? html`<section><h2>Subpages</h2><ul>${v.children.map((c) => html`<li${viewAttrs(space, c)}><a href="${wpath(space, c)}">${c.title}</a><span class="wk-muted">${viewPlace(space, c)}</span></li>`)}</ul></section>` : ''}
+${v.backlinks.length ? html`<section><h2>What links here</h2><ul>${v.backlinks.map((b) => html`<li${viewAttrs(b.space, b.page)}><a href="${wpath(b.space, b.page)}">${b.page.title}</a><span class="wk-muted">${b.space.id !== space.id ? html` (${b.space.name})` : ''}${viewPlace(b.space, b.page)}</span></li>`)}</ul></section>` : ''}
 <footer class="wk-meta"><p>${viewMeta || ''}Revision ${String(rev.number)}${rev.kind === 'revert' ? html` (a revert to revision ${String(rev.revertedTo)})` : ''}, saved ${t(rev.createdAt)}${page.published_at ? html` · first published ${t(page.published_at)}` : ''} · <a href="${base}/history">history</a> · <a href="${base}.json">JSON</a></p>
 ${v.disclosure ? html`<p class="wk-ai wk-ai-footer" role="note"><strong>${v.disclosure.short}.</strong> ${v.disclosure.long}</p>` : ''}
 ${reviewBadge(v)}
@@ -842,7 +855,7 @@ ${p.note ? html`<br><span class="wk-muted">${p.note}</span>` : ''}
 
 // One search box: the site bar above (layout.js) carries the query; the page names it and lists what matched. The page had
 // its own second form under the bar (2026-11-01).
-function searchPage({ query, results }) {
+function searchPage({ query, results, viewCounts = null }) {
     if (!query) {
         return html`<section><h1>Search the wiki</h1>
 <p>Type in the search bar above: it looks through the title and text of every public page.</p>
@@ -852,7 +865,7 @@ function searchPage({ query, results }) {
     const n = results.length;
     return html`<section><h1>Results for “${query}”</h1>
 ${n ? html`<p class="wk-muted">${String(n)} ${n === 1 ? 'page matches' : 'pages match'}</p>
-<ol class="wk-results">${results.map((r) => html`<li><a href="${wpath(r.space, r.page)}">${r.page.title}</a> <span class="wk-muted">${r.space.name}</span><br>${r.summary}</li>`)}</ol>`
+<ol class="wk-results">${results.map((r) => html`<li${viewAttrs(r.space, r.page, viewCounts)}><a href="${wpath(r.space, r.page)}">${r.page.title}</a> <span class="wk-muted">${r.space.name}${viewPlace(r.space, r.page)}</span><br>${r.summary}</li>`)}</ol>`
         : html`<p>No published page matches. Try fewer or different words, or look through <a href="/recent">recent changes</a> and <a href="/">all wikis</a>.</p>`}
 </section>`;
 }
@@ -881,10 +894,10 @@ ${ordered.map(([k, label]) => html`<section><h2 id="glossary-${k}">${label}</h2>
 `);
 }
 
-function recentPage({ items }) {
+function recentPage({ items, viewCounts = null }) {
     return html`<section><h1>Recent changes</h1>
 <p>Public pages by the time their current revision was published. <a href="/feed.atom">Atom</a> · <a href="/feed.json">JSON Feed</a></p>
-${items.length ? html`<ol class="wk-recent">${items.map((r) => html`<li><a href="${wpath(r.space, r.page)}">${r.page.title}</a><span class="wk-recent-meta">revision ${String(r.page.published_revision)} · ${r.space.name} · ${t(r.page.revision_published_at)}</span></li>`)}</ol>` : html`<p class="wk-muted">Nothing published yet.</p>`}
+${items.length ? html`<ol class="wk-recent">${items.map((r) => html`<li${viewAttrs(r.space, r.page, viewCounts)}><a href="${wpath(r.space, r.page)}">${r.page.title}</a><span class="wk-recent-meta">revision ${String(r.page.published_revision)} · ${r.space.name} · ${t(r.page.revision_published_at)}${viewPlace(r.space, r.page)}</span></li>`)}</ol>` : html`<p class="wk-muted">Nothing published yet.</p>`}
 </section>`;
 }
 

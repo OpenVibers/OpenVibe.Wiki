@@ -89,11 +89,11 @@ const REPLY = {
         calls.length = 0;
         let r = await H.req(h, 'GET', '/w/views/viewed-page');
         assert.strictEqual(r.status, 200, r.text.slice(0, 300));
-        assert.ok(r.text.includes(`data-wk-open-ref='{"service":"wiki","kind":"page","id":"${pageId}","site":"wiki"}'`), 'the article names its open view ref without client-supplied creator attribution');
-        assert.ok(r.text.includes('data-wk-view-count') && r.text.includes('data-wk-views="17"'), 'the server renders the public count');
+        assert.ok(r.text.includes(`<main id="main" class="wk-main" data-ov-view-open="wiki:page:${pageId}">`), 'the article\'s main names its one open ref, with no creator attribution');
+        assert.ok(r.text.includes(`data-ov-view-count="wiki:page:${pageId}" data-ov-views="17"`), 'the server renders the public count in the shared place');
         assert.ok(r.text.includes('>17 views<'), 'the count reads plainly without JavaScript');
         assert.ok(/<script src="\/shared\/ov-views\.js\?v=[0-9a-f]+" defer><\/script>/.test(r.text), 'the shared view client is loaded');
-        assert.ok(/<script src="\/js\/wiki-views\.js\?v=[0-9a-z]+" defer><\/script>/.test(r.text), 'the wiki view enhancer is loaded');
+        assert.ok(!r.text.includes('wiki-views.js') && !r.text.includes('OpenVibeViews.open'), 'no script of the wiki\'s own opens the page: shared does it from <main>');
         assert.match(r.headers.get('cache-control') || '', /^public, max-age=60/, 'anonymous public articles keep their public cache');
         const pubCall = calls.find((c) => c.url.includes('/api/v1/views/counts'));
         assert.ok(pubCall && pubCall.url.includes(encodeURIComponent('[{"service":"wiki","kind":"page","id":"' + pageId + '"}]')), 'public counts read the page ref');
@@ -108,6 +108,7 @@ const REPLY = {
         assert.strictEqual(r.status, 200, r.text.slice(0, 300));
         assert.match(r.headers.get('cache-control') || '', /private, no-store/, 'an owner view with real numbers is never publicly cached');
         assert.ok(r.text.includes('data-wk-real-counts=\'') && r.text.includes('"people":5'), 'real numbers are embedded for the owner sheet');
+        assert.ok(/<script src="\/js\/wiki-views\.js\?v=[0-9a-z]+" defer><\/script>/.test(r.text), 'the owner\'s real-numbers sheet is wired');
         const realCall = calls.find((c) => c.url.includes('real=1'));
         assert.ok(realCall && realCall.url.includes(`service=wiki&kind=page&id=${encodeURIComponent(pageId)}&real=1`), 'real counts are read for the owner page');
         assert.strictEqual(realCall.headers.Authorization, 'Bearer stub-token');
@@ -118,8 +119,8 @@ const REPLY = {
         r = await H.req(h, 'GET', '/w/views/viewed-page', { cookie: bobCookie });
         assert.strictEqual(r.status, 200);
         assert.match(r.headers.get('cache-control') || '', /private, no-store/);
-        assert.ok(r.text.includes('data-wk-views="17"'));
-        assert.ok(!r.text.includes('data-wk-real-counts'), 'no real numbers are rendered for a non-owner');
+        assert.ok(r.text.includes('data-ov-views="17"'));
+        assert.ok(!r.text.includes('data-wk-real-counts') && !r.text.includes('wiki-views.js'), 'no real numbers are rendered for a non-owner');
         assert.ok(!calls.some((c) => c.url.includes('real=1')), 'real numbers are never fetched for a non-owner');
 
         // A Media outage hides the server count but keeps the page, its open ref and script working.
@@ -129,8 +130,8 @@ const REPLY = {
         calls.length = 0;
         r = await H.req(h, 'GET', `/w/views/${outageMade.page.slug}`);
         assert.strictEqual(r.status, 200);
-        assert.ok(r.text.includes('data-wk-open-ref=') && r.text.includes('data-wk-view-count'));
-        assert.ok(!r.text.includes('data-wk-views='), 'no invented count when Media is unreachable');
+        assert.ok(r.text.includes(`data-ov-view-open="wiki:page:${outageMade.page.id}"`) && r.text.includes(`data-ov-view-count="wiki:page:${outageMade.page.id}"`));
+        assert.ok(!r.text.includes('data-ov-views='), 'no invented count when Media is unreachable');
         mediaUp = true;
 
         // A stalled Media read is bounded by one short total budget for both public and owner reads.
@@ -144,7 +145,7 @@ const REPLY = {
             const elapsed = Date.now() - started;
             assert.strictEqual(r.status, 200, 'the article renders while Media stalls');
             assert.ok(elapsed < 900, `the optional stats block stays within its short budget (${elapsed} ms)`);
-            assert.ok(!r.text.includes('data-wk-views=') && !r.text.includes('data-wk-real-counts'), 'no stalled stats are invented');
+            assert.ok(!r.text.includes('data-ov-views=') && !r.text.includes('data-wk-real-counts'), 'no stalled stats are invented');
             const statsCalls = calls.filter((c) => c.url.includes('/api/v1/views/counts'));
             assert.strictEqual(statsCalls.length, 1, 'an exhausted budget skips the owner real read instead of starting a second wait');
         }
@@ -176,7 +177,7 @@ const REPLY = {
         const draft = await h.svc.createPage(space.id, { title: 'Draft page', body: `Draft text. ${H.LONG}` }, alice);
         r = await H.req(h, 'GET', `/w/views/${draft.page.slug}`, { cookie: ownerCookie });
         assert.strictEqual(r.status, 200);
-        assert.ok(!r.text.includes('data-wk-open-ref=') && !r.text.includes('data-wk-view-count'));
+        assert.ok(!r.text.includes('data-ov-view-open=') && !r.text.includes('data-ov-view-count') && !r.text.includes('data-ov-view='));
         assert.ok(!r.text.includes('data-wk-owner='));
         assert.ok(!r.text.includes('ov-views.js') && !r.text.includes('wiki-views.js'));
 

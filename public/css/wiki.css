@@ -87,6 +87,16 @@ table { border-collapse: collapse; }
   .wk-history td:nth-child(n+4)::before { content: attr(data-label) " "; font-size: 12px; opacity: .7; margin-right: 4px; }
 }
 .wk-tree { padding-left: 1.2em; }
+/* Views (shared ov-views.js fills [data-ov-view-count]): in the meta line, after a dot; no number, no dot, no line more. */
+.wk-vc:not(:empty)::before { content: '·'; }
+.wk-h-vc .wk-vc::before { content: none; }
+.wk-tree .wk-vc { color: var(--wk-muted); }
+.wk-h-host:has(.wk-vc) { display: flex; gap: .35em; white-space: nowrap; }
+.wk-h-host:has(.wk-vc) .wk-h-dom { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-h-host:has(.wk-vc) wbr { display: none; }
+.wk-h-host .wk-vc { flex: none; }
+.wk-h-card > span:last-child { min-width: 0; }
+.wk-h-vc:not(:has(.wk-vc:not(:empty))) { display: none; }
 /* The home: space cards, the empty community state, the recent list. */
 .wk-spaces { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
 .wk-space { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 14px 16px; border: 1px solid var(--wk-line); border-radius: 12px; background: var(--wk-panel); color: var(--wk-text); text-decoration: none; }

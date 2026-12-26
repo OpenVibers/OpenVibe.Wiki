@@ -35,6 +35,8 @@ const seo = require('openvibe-publishing/seo');
 const ssr = require('openvibe-publishing/ssr');
 const { renderPage, AI_SUMMARY, asset } = require('../render/layout');
 const views = require('../render/views');
+const { viewKey } = require('../page-views');
+const { countable } = require('../wiki/access');
 const { createTermsLinker } = require('../terms-linker');
 const blockRender = require('../render/blocks');
 const { foldBlock } = require('../render/short');
@@ -91,6 +93,12 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         // The page's Markdown twin and the site's llms.txt (openvibe-shared/agent-layer).
         if (hasTwin) res.set('Link', require('openvibe-shared/agent-layer').linkHeaderTags(canonical, `${config.baseUrl}/llms.txt`).header);
         res.type('html').send(renderPage({ config, actor: req.actor, path, ...o, body }));
+    };
+    /** The public numbers of a list's countable pages (wiki/access.js countable), or none: Media down shows no number, never 0. */
+    const listViews = async (items) => {
+        const pages = (items || []).filter((x) => x && countable(x.space, x.page)).map((x) => x.page);
+        if (!pages.length || !pageViews || typeof pageViews.listViews !== 'function') return new Map();
+        return await pageViews.listViews(pages).catch(() => new Map());
     };
     const errorPage = (req, res, status, title, message) => send(req, res, status, views.errorBody({ status, title, message }), { title, robots: 'noindex, nofollow', styles: ['kit.css'] });
     const notFound = (req, res) => errorPage(req, res, 404, 'Page not found', 'Nothing lives at that address, or it is not visible to you.');
@@ -177,7 +185,8 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         // WebPage JSON-LD (openvibe-publishing/layout v1.3.0 forwards `summary`).
         // The rules that show the picked block of each pick block: one per block, written for this page.
         const rules = [];
-        const body = views.home({ spaces, recent, shelves, stats, linked, groups, generated, actor: req.actor, rules })
+        const viewCounts = await listViews([...recent, ...linked, ...[...shelves].flatMap(([id, shelf]) => (shelf ? shelf.pages.map((x) => ({ space: spaces.find((s) => s.id === id), page: x.page })) : []))]);
+        const body = views.home({ spaces, recent, shelves, stats, linked, groups, generated, actor: req.actor, rules, viewCounts })
             // The shipped list is a part a reader rarely needs: a fold on a phone, the section it was where there is room.
             + foldBlock({ id: 'shipped', head: '<h2 id="wk-shipped-h">Recently shipped on OpenVibe.Wiki</h2>', html: frame.shipped({ service: 'wiki', title: 'Recently shipped on OpenVibe.Wiki' }) });
         send(req, res, 200, body, {
@@ -226,7 +235,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
     }));
 
     router.get('/updates', (req, res) => send(req, res, 200, frame.updatesBody({ service: 'wiki', siteName: 'OpenVibe.Wiki' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`, { title: 'What shipped on OpenVibe.Wiki', robots: 'index, follow', cache: 'public', path: '/updates' }));
-    router.get('/recent', wrap(async (req, res) => send(req, res, 200, views.recentPage({ items: await svc.recentChanges(100) }), { title: 'Recent changes', robots: 'noindex, follow', cache: 'public', active: 'recent' })));
+    router.get('/recent', wrap(async (req, res) => { const items = await svc.recentChanges(100); send(req, res, 200, views.recentPage({ items, viewCounts: await listViews(items) }), { title: 'Recent changes', robots: 'noindex, follow', cache: 'public', active: 'recent' }); }));
     const termsClient = createTermsClient({ networkUrl: config.networkUrl });
     router.get('/glossary', wrap(async (req, res) => {
         let data;
@@ -237,7 +246,8 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
     }));
     router.get('/search', wrap(async (req, res) => {
         const query = String(req.query.q || '').slice(0, 200);
-        send(req, res, 200, views.searchPage({ query, results: query ? await svc.search(query, req.actor) : [] }), { title: query ? `Search: ${query}` : 'Search', robots: 'noindex, follow', query, active: 'search' });
+        const results = query ? await svc.search(query, req.actor) : [];
+        send(req, res, 200, views.searchPage({ query, results, viewCounts: await listViews(results) }), { title: query ? `Search: ${query}` : 'Search', robots: 'noindex, follow', query, active: 'search' });
     }));
 
     // ── Spaces ───────────────────────────────────────────────
@@ -266,7 +276,11 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const canEdit = svc.access.canEdit(space, req.actor);
         const proposals = canEdit ? (await svc.pendingProposals(req.actor)).filter((p) => p.space_id === space.id) : [];
         const open = space.visibility === 'public';
-        send(req, res, 200, views.spacePage({ space, tree: await svc.tree(space, req.actor), canEdit, canManage: svc.access.canManage(space, req.actor), proposals }), {
+        const tree = await svc.tree(space, req.actor);
+        const rows = [];
+        const walk = (nodes) => { for (const n of nodes) { rows.push({ space, page: n.page }); walk(n.children); } };
+        walk(tree);
+        send(req, res, 200, views.spacePage({ space, tree, canEdit, canManage: svc.access.canManage(space, req.actor), proposals, viewCounts: await listViews(rows) }), {
             title: space.name, description: space.description || `${space.name}: a wiki on OpenVibe.Wiki.`, path: svc.spacePath(space),
             robots: open ? 'index, follow' : 'noindex, nofollow', cache: open ? 'public' : null,
             jsonLd: open ? seo.structuredData.breadcrumbs([{ name: 'Wiki', url: `${config.baseUrl}/` }, { name: space.name, url: `${config.baseUrl}${svc.spacePath(space)}` }]) : null,
@@ -475,7 +489,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const [bodyHtml, discussion, pv] = await Promise.all([
             svc.renderRevision(space, v.revision, req.actor),
             v.isPublishedRevision ? await discussionFor(space, page, req.actor, req.ip) : { state: 'not_public' },
-            open && v.isPublishedRevision && pageViews
+            countable(space, page) && v.isPublishedRevision && pageViews   // the one rule the lists use too
                 ? pageViews.decorate(page, space, req.actor && req.actor.subject).catch(() => null)
                 : null,
         ]);
@@ -500,7 +514,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
         if (open && v.isPublishedRevision && pageViews && typeof pageViews.noteBotView === 'function') pageViews.noteBotView(req, page);
         send(req, res, 200, views.articlePage(v, { html: articleHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv }), {
-            decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewScripts: !!pv,
+            decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewOpen: pv ? viewKey(page) : null, viewReal: !!(pv && pv.real),
             ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,
             searchItems: await searchItemsFor(space, page, req.actor),
         });
