@@ -145,7 +145,7 @@ main .wk-h-panel-h { margin: 0 0 12px; padding: 0; border: 0; font-size: 1rem; }
 .wk-h-search input { flex: 1; min-width: 0; }
 .wk-h-root a { display: block; padding: 14px 16px; border: 1px solid var(--wk-accent); border-radius: 14px; background: color-mix(in srgb, var(--wk-accent) 8%, var(--wk-panel)); color: var(--wk-text); text-decoration: none; }
 .wk-h-root b { display: block; }
-.wk-h-root span { display: block; color: var(--wk-muted); font-size: 15px; }
+.wk-h-root a > span { display: block; color: var(--wk-muted); font-size: 15px; }
 .wk-h-group { margin-top: 22px; }
 main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 10px; font-size: 1.05rem; }
 .wk-h-group h3 span { font-size: 13px; font-weight: 500; color: var(--wk-muted); }
