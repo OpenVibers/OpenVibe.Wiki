@@ -360,9 +360,15 @@ function vibeProgress({ vibe: v }) {
     const at = Math.max(0, steps.findIndex(([k]) => k === v.status));
     const active = !['done', 'failed', 'cancelled'].includes(v.status);
     const state = (i) => (v.status === 'done' || i < at ? 'done' : i === at && active ? 'now' : 'next');
-    const pageRow = (p) => html`<li class="wk-vp-${p.status}" data-title="${p.title}">${p.url ? html`<a href="${p.url}">${p.title}</a>` : html`<span>${p.title}</span>`}<small>${p.status === 'done' ? `${p.sources} sources${p.images ? ` · ${p.images} picture${p.images === 1 ? '' : 's'}` : ''}` : p.status === 'writing' ? 'writing…' : p.status === 'failed' ? 'not enough found' : active ? 'waiting' : 'not written'}</small></li>`;
+    const pageRow = (p) => {
+        // The progress service has read the stored page row on this request; only a finished entry with its
+        // explicit public identity can use the same count markup as the other wiki lists.
+        const page = p.status === 'done' && p.public === true && p.page_id ? { id: p.page_id, visibility: 'public', state: 'published' } : null;
+        return html`<li class="wk-vp-${p.status}" data-title="${p.title}"${viewAttrs(v.space, page)}>${p.url ? html`<a href="${p.url}">${p.title}</a>` : html`<span>${p.title}</span>`}<small>${p.status === 'done' ? `${p.sources} sources${p.images ? ` · ${p.images} picture${p.images === 1 ? '' : 's'}` : ''}` : p.status === 'writing' ? 'writing…' : p.status === 'failed' ? 'not enough found' : active ? 'waiting' : 'not written'}${viewPlace(v.space, page)}</small></li>`;
+    };
+    const signature = v.status + ':' + v.done + ':' + v.pages.map((p) => p.status + ':' + (p.public === true ? p.page_id || '' : '')).join(',');
     return html`${crumbs([{ name: 'Wiki', url: '/' }, { name: 'Vibe a wiki', url: '/vibe' }, { name: v.topic }])}
-<section class="wk-vibe wk-vp" id="wk-vp" data-vibe="${v.id}" data-active="${active ? '1' : '0'}">
+<section class="wk-vibe wk-vp" id="wk-vp" data-vibe="${v.id}" data-active="${active ? '1' : '0'}" data-signature="${signature}">
 <h1>${v.status === 'done' ? html`Your wiki about <span>${v.topic}</span> is ready` : html`Vibing a wiki about <span>${v.topic}</span>`}</h1>
 <ol class="wk-vp-steps">${steps.map(([, label], i) => html`<li class="wk-vp-step-${state(i)}">${label}</li>`)}</ol>
 <p class="wk-vp-status" role="status" aria-live="polite">${VIBE_STATUS[v.status] || v.status}${v.total ? ` · ${v.done} of ${v.total} pages` : ''}${v.waiting_until ? ' · waiting for the AI service, it will carry on by itself' : ''}</p>
@@ -376,13 +382,13 @@ ${v.pages.length ? html`<ol class="wk-vp-pages">${v.pages.map(pageRow)}</ol>` : 
 (function () {
   var root = document.getElementById('wk-vp');
   if (!root || root.getAttribute('data-active') !== '1') return;
-  var id = root.getAttribute('data-vibe'), last = '';
+  var id = root.getAttribute('data-vibe'), last = root.getAttribute('data-signature');
   function poll() {
     if (!document.body.contains(root)) return;
     window.fetch('/vibe/' + id + '.json', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (v) {
       if (!v) return setTimeout(poll, 5000);
-      var sig = v.status + ':' + v.done + ':' + v.pages.map(function (p) { return p.status; }).join(',');
-      if (sig !== last && last) { location.replace(location.pathname); return; }
+      var sig = v.status + ':' + v.done + ':' + v.pages.map(function (p) { return p.status + ':' + (p.public === true ? p.page_id || '' : ''); }).join(',');
+      if (sig !== last) { location.replace(location.pathname); return; }
       last = sig;
       if (['done', 'failed', 'cancelled'].indexOf(v.status) === -1) setTimeout(poll, 2500);
       else location.replace(location.pathname);
