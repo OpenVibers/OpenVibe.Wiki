@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const { ulid } = require('openvibe-contracts').ids;
 const content = require('./content');
 const importer = require('./import');
+const { countable } = require('./access');
 
 const SIZES = ['quick', 'standard', 'big'];
 const ACTIVE = ['queued', 'researching', 'planning', 'writing'];
@@ -157,6 +158,7 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
                             VALUES (@id, @space_id, @topic, @lang, @size, 'queued', @requested_by, '{}'::jsonb, @now, @now)`),
         get: db.prepare('SELECT * FROM wiki_vibes WHERE id = ?'),
         bySpace: db.prepare('SELECT * FROM wiki_vibes WHERE space_id = ? ORDER BY created_at DESC LIMIT 1'),
+        progressPages: db.prepare('SELECT id, slug, state, visibility FROM wiki_pages WHERE space_id = ? AND slug = ANY(?)'),
         mine: db.prepare('SELECT * FROM wiki_vibes WHERE requested_by = ? ORDER BY created_at DESC LIMIT ?'),
         countMine: db.prepare('SELECT COUNT(*)::int AS n FROM wiki_vibes WHERE requested_by = ? AND created_at > ?'),
         countAll: db.prepare('SELECT COUNT(*)::int AS n FROM wiki_vibes WHERE created_at > ?'),
@@ -207,11 +209,23 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
     }
 
     /** The public shape of a job (what /vibe/:id and the API show). */
-    function present(v, space) {
+    function present(v, space, pageRows = null) {
         const progress = v.progress || {};
         const pages = (v.plan && v.plan.pages) || [];
         const state = progress.pages || {};
-        const list = pages.map((p) => ({ title: p.title, kind: p.kind, status: (state[p.slug] && state[p.slug].status) || 'waiting', url: state[p.slug] && state[p.slug].status === 'done' ? `/w/${encodeURIComponent(space.slug)}/${encodeURIComponent(p.slug)}` : null, images: (state[p.slug] && state[p.slug].images) || 0, sources: (state[p.slug] && state[p.slug].sources) || 0 }));
+        const list = pages.map((p) => {
+            const written = state[p.slug] || {};
+            const status = written.status || 'waiting';
+            const item = { title: p.title, kind: p.kind, status, url: status === 'done' ? `/w/${encodeURIComponent(space.slug)}/${encodeURIComponent(p.slug)}` : null, images: written.images || 0, sources: written.sources || 0 };
+            if (pageRows) {
+                // A completed plan entry alone proves nothing about the page now. A missing or non-public row
+                // names no views ref, even when the wiki is public and the job says it finished writing.
+                const page = status === 'done' ? pageRows.get(p.slug) : null;
+                item.public = !!(page && page.visibility === 'public' && space.visibility === 'public' && countable(space, page));
+                item.page_id = item.public ? page.id : null;
+            }
+            return item;
+        });
         return {
             id: v.id, topic: v.topic, size: v.size, status: v.status,
             space: { slug: space.slug, name: space.name, url: `/s/${encodeURIComponent(space.slug)}`, visibility: space.visibility },
@@ -234,7 +248,12 @@ function createVibes({ db, svc, platform, config, now = () => Date.now(), log = 
         if (!space || space.deleted_at) return null;
         await svc.access.loadRoles(actor || { kind: 'anonymous' }, { fresh: true });
         if (!svc.access.canReadSpace(space, actor || { kind: 'anonymous' })) return null;
-        return present(v, space);
+        // Only the progress page needs page identities: a single fresh read of its completed entries, not a
+        // query for each item in the recent-wikis/home lists. A failed read leaves every entry unmarked.
+        const state = v.progress && v.progress.pages || {};
+        const finished = ((v.plan && v.plan.pages) || []).filter((p) => state[p.slug] && state[p.slug].status === 'done').map((p) => p.slug);
+        const rows = space.visibility === 'public' && finished.length ? await q.progressPages.all(space.id, finished).catch(() => []) : [];
+        return present(v, space, new Map(rows.map((page) => [page.slug, page])));
     }
 
     async function mine(actor, limit = 20) {
