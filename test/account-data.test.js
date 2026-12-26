@@ -45,8 +45,9 @@ async function check(name, fn) {
     const db = h.db;
     {
         const missing = await uncovered(db, {
-            tables: TABLES,
-            taskKeyed: ['wiki_spaces', 'wiki_pages', 'wiki_module_dirty', 'wiki_module_pushes'],
+            // Wiki's own extraExport/extraErase handle these: spaces/pages owner and created_by, the module's subject,
+            // and a revision's author (exported as revisions.json, made NULL inside the erasure).
+            tables: [...TABLES, 'wiki_spaces', 'wiki_pages', 'wiki_module_dirty', 'wiki_module_pushes', 'wiki_page_revisions'],
             exempt: {
                 account_data_events: 'the ledger of requests itself: which export and deletion Wiki applied',
                 wiki_index_revisions: "owner is the search-index document's owner (type/id), not a person; the row holds a revision and hash",
