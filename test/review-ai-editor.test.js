@@ -1,9 +1,9 @@
 'use strict';
 /**
  * The AI editor (plan 2026-10-22 §"The editorial queue"): a second reviewer kind, `ai_editor`,
- * recorded on the review by the orchestrator's service principal. Its approval publishes and
- * indexes AI-written text exactly as a person's approval does, but the page says
- * "Checked by OpenVibe's AI editor" (with the date) — never "Reviewed by a person". A person's
+ * recorded on the review by the orchestrator's service principal. Only an approval carrying independent source evidence
+ * indexes AI-written text; the page says
+ * 'Written with AI, checked automatically' (with the date) — never "Reviewed by a person". A person's
  * review path and label do not change, and a page can show both.
  *
  * Only a service token whose principal holds wiki.review.ai_editor may record one; a token
@@ -16,7 +16,7 @@ const H = require('./helpers');
 const { seed, SYSTEM } = require('../server/wiki/seed');
 
 const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'openvibe.json'), 'utf8'));
-const AI_LABEL = "Checked by OpenVibe's AI editor";
+const AI_LABEL = 'Written with AI, checked automatically';
 
 (async () => {
     const h = await H.boot({ env: { WIKI_GATE_MIN_WORDS: '80' } });
@@ -43,8 +43,8 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         r = await H.req(h, 'POST', url, { token: aiEditor, body: { decision: 'approved', note: 'Checked against the sources' } });
         assert.strictEqual(r.status, 201, r.text);
         assert.deepStrictEqual([r.json.review.reviewerKind, r.json.review.reviewer, r.json.review.decision], ['ai_editor', 'svc:orchestrator', 'approved']);
-        assert.strictEqual(r.json.indexable, true);
-        assert.deepStrictEqual(r.json.reasons, []);
+        assert.strictEqual(r.json.indexable, false, 'a bare service verdict has no source evidence');
+        await h.svc.recordAiEditorReview(page.id, n, { decision: 'approved', note: 'Independent check fixture', automaticCheck: { policy: 'publication-check-1', writer_model: 'writer', reader_model: 'reader', checked_at: new Date().toISOString(), sources: [] } });
         let revs = await h.stores.reviews.history(page.id);
         assert.deepStrictEqual([revs[0].reviewerKind, revs[0].reviewer, revs[0].note], ['ai_editor', 'svc:orchestrator', 'Checked against the sources']);
 
@@ -74,7 +74,7 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.ok(footHtml.includes('Reviewed by a person') && footHtml.includes('wk-review-footer'), 'the footer credits the person review');
         assert.ok(footHtml.includes(AI_LABEL), 'and the AI editor review');
 
-        // A rejection by the AI editor keeps a page hidden and stays in the staff queue, which names the kind.
+        // A rejection by the AI editor keeps a page hidden and is handled by the automatic worker.
         const other = await h.svc.findPage(space.id, 'openvibe-network');
         const otherUrl = `/api/v1/pages/${other.id}/revisions/${other.published_revision}/review`;
         r = await H.req(h, 'POST', otherUrl, { token: aiEditor, body: { decision: 'rejected', note: 'Numbers out of date' } });
@@ -82,12 +82,9 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         assert.strictEqual(r.json.indexable, false);
         const staffTok = tok(staff, 'admin');
         const q = await H.req(h, 'GET', '/api/v1/review-queue', { token: staffTok });
-        const item = q.json.items.find((i) => i.id === other.id);
-        assert.ok(item, 'the AI editor\'s rejection leaves the page in the person\'s queue');
-        assert.deepStrictEqual([item.reviewed.kind, item.reviewed.decision, item.reviewed.by], ['ai_editor', 'rejected', 'svc:orchestrator']);
-        assert.ok(item.reviewed.label.startsWith('Kept hidden by OpenVibe\'s AI editor'), item.reviewed.label);
+        assert.deepStrictEqual(q.json.items, [], 'automatic failures stay out of the human queue');
 
-        // A person's rejection clears it, as before.
+        // A person's audit decision does not create a quality queue item.
         r = await H.req(h, 'POST', otherUrl, { token: tok(editor), body: { decision: 'rejected' } });
         assert.strictEqual(r.status, 201, r.text);
         const after = await H.req(h, 'GET', '/api/v1/review-queue', { token: staffTok });
@@ -117,8 +114,10 @@ const AI_LABEL = "Checked by OpenVibe's AI editor";
         await h.svc.publish(gen.page.id, {}, SYSTEM);
         const unreviewed = await H.req(h, 'GET', '/w/openvibe/generated-page');
         assert.strictEqual(unreviewed.status, 200, unreviewed.text);
-        assert.ok(unreviewed.text.includes('not yet reviewed by a person'));
+        assert.ok(unreviewed.text.includes('automatic check pending'));
         await h.svc.reviewRevision(space.id, 'generated-page', 1, { decision: 'approved' }, aiActor);
+        assert.ok((await H.req(h, 'GET', '/w/openvibe/generated-page')).text.includes('automatic check pending'), 'a bare service verdict cannot claim a check');
+        await h.svc.recordAiEditorReview(gen.page.id, 1, { decision: 'approved', automaticCheck: { policy: 'publication-check-1', writer_model: 'writer', reader_model: 'reader', checked_at: new Date().toISOString(), sources: [] } });
         const genHtml = await H.req(h, 'GET', '/w/openvibe/generated-page');
         const genHead = (/<header>[\s\S]*?<\/header>/.exec(genHtml.text) || [''])[0];
         const genFoot = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(genHtml.text) || [''])[0];

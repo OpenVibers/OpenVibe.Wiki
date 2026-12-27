@@ -18,7 +18,7 @@ const { ids } = require('openvibe-contracts');
 
 const AI_EDITOR = 'ai_editor';
 const PERSON = 'person';
-const AI_EDITOR_LABEL = "Checked by OpenVibe's AI editor";
+const AI_EDITOR_LABEL = 'Written with AI, checked automatically';
 const PRINCIPAL_RE = /^svc:[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 
 const isPersonSubject = (v) => ids.isSubjectId('user', v);
@@ -33,7 +33,7 @@ function isPersonReview(review) {
 }
 
 function isAiEditorReview(review) {
-    return Boolean(review && reviewerKind(review) === AI_EDITOR && review.decision === 'approved' && PRINCIPAL_RE.test(String(review.reviewer)));
+    return Boolean(review && reviewerKind(review) === AI_EDITOR && review.decision === 'approved' && review.automaticCheck?.policy === 'publication-check-1' && PRINCIPAL_RE.test(String(review.reviewer)));
 }
 
 /** An approving review of either kind: what lets AI-written text be published and indexed. */
@@ -82,6 +82,7 @@ function shape(row) {
         reviewerKind: (row.reviewerKind || row.reviewer_kind) === AI_EDITOR ? AI_EDITOR : PERSON,
         decision: row.decision,
         note: row.note,
+        automaticCheck: row.automatic_check || null,
         reviewedAt: typeof row.reviewedAt === 'string' ? row.reviewedAt : new Date(Number(row.reviewed_at)).toISOString(),
     };
 }
@@ -116,8 +117,8 @@ function createReviewKindLog(log, { db, prefix, now = () => Date.now() } = {}) {
         FROM unnest(?::text[], ?::integer[]) AS k(entity_id, revision)
         JOIN ${R} r ON r.entity_id = k.entity_id AND r.revision = k.revision
         ORDER BY r.entity_id, r.revision, r.reviewer_kind, r.id DESC`);
-    const insertEditor = db.prepare(`INSERT INTO ${R} (entity_id, revision, reviewer, reviewer_kind, decision, note, reviewed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`);
+    const insertEditor = db.prepare(`INSERT INTO ${R} (entity_id, revision, reviewer, reviewer_kind, decision, note, reviewed_at, automatic_check)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb) RETURNING *`);
     const historyStmt = db.prepare(`SELECT * FROM ${R} WHERE entity_id = ? ORDER BY id LIMIT ?`);
 
     const number = (v) => {
@@ -160,12 +161,12 @@ function createReviewKindLog(log, { db, prefix, now = () => Date.now() } = {}) {
     }
 
     /** An ai_editor review: the service principal that made it, never a person's subject. */
-    async function recordAiEditor({ entityId, revision, principal, decision, note = null } = {}) {
+    async function recordAiEditor({ entityId, revision, principal, decision, note = null, automaticCheck = null } = {}) {
         const n = number(revision);
         if (n == null) throw new TypeError('revision must be a non-negative integer');
         if (!PRINCIPAL_RE.test(String(principal))) throw new TypeError('principal must be a svc:… principal');
         if (decision !== 'approved' && decision !== 'rejected') throw new TypeError('decision must be approved or rejected');
-        return shape(await insertEditor.get(String(entityId), n, String(principal), AI_EDITOR, decision, note == null ? null : String(note).slice(0, 2000), now()));
+        return shape(await insertEditor.get(String(entityId), n, String(principal), AI_EDITOR, decision, note == null ? null : String(note).slice(0, 2000), now(), automaticCheck ? JSON.stringify(automaticCheck) : null));
     }
 
     /** The shared log's person write, with the kind its row has by default. */

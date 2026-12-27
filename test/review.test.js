@@ -2,8 +2,7 @@
 /**
  * A person reviews an existing AI-assisted revision (the seed's imported pages, including rows
  * seeded before the explicit aiAssisted flag existed): only people with the owner or editor role
- * may; clearing an explicit hold makes the page indexable and re-sends the Search document once (with
- * wiki.page.updated), and puts it in sitemaps and feeds; "needs changes" takes it out again.
+ * may; a human audit never replaces the automatic check or announces an old page; "needs changes" takes it out again.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -28,7 +27,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         }, SYSTEM);
         await h.svc.publish(legacy.page.id, {}, SYSTEM);
         assert.strictEqual((await h.stores.revisions.get(legacy.page.id, 1)).meta.authorship.importedFrom.aiAssisted, undefined);
-        assert.deepStrictEqual((await h.svc.publishedPublic()).find((x) => x.page.id === legacy.page.id).decision.codes, []);
+        assert.strictEqual((await h.svc.publishedPublic()).find((x) => x.page.id === legacy.page.id).decision.indexable, false);
 
         await h.svc.setRole(space.id, editor, 'editor', { kind: 'user', subject: staff, staff: true });
         await h.svc.setRole(space.id, viewer, 'viewer', { kind: 'user', subject: staff, staff: true });
@@ -57,7 +56,8 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
 
         // The history view offers the review form to editors only.
         let hist = await H.req(h, 'GET', '/w/openvibe/openvibe-search/history', { cookie: H.cookieFor(tok(editor)) });
-        assert.ok(hist.text.includes('Reviewed — correct') && hist.text.includes('Needs changes'));
+        assert.ok(hist.text.includes('automatic'));
+        assert.ok(!hist.text.includes('Reviewed — correct'));
         assert.ok(!(await H.req(h, 'GET', '/w/openvibe/openvibe-search/history')).text.includes('Reviewed — correct'));
         assert.ok(!(await H.req(h, 'GET', '/w/openvibe/openvibe-search/history', { cookie: H.cookieFor(tok(viewer)) })).text.includes('Reviewed — correct'));
         // A viewer posting the form is refused.
@@ -73,63 +73,18 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         const personApproval = reviews.find((review) => review.reviewer === editor);
         assert.deepStrictEqual([personApproval.decision, personApproval.note], ['approved', 'Checked against the README']);
 
-        // Indexable now; the Search document went out exactly once, with wiki.page.updated.
-        const idx = (await indexEvents()).slice(before.index);
-        assert.strictEqual(idx.length, 1);
-        assert.strictEqual(idx[0].event_type, 'wiki.index_document.upserted');
-        assert.strictEqual(idx[0].payload.indexability.decision, 'index');
-        assert.ok(idx[0].subject.revision > (await indexEvents())[before.index - 1].subject.revision, 'the sequencer bumped the index revision');
-        assert.ok(contracts.validate('search.index-document@1', idx[0].payload).valid);
-        const upd = (await updates()).slice(before.updates);
-        assert.strictEqual(upd.length, 1);
-        assert.strictEqual(upd[0].visibility, 'public');
-        assert.strictEqual(upd[0].payload.indexability.decision, 'index');
-        assert.ok(contracts.validate('events.event-envelope@1', upd[0]).valid);
+        assert.strictEqual((await indexEvents()).length, before.index, 'human audit does not grant search access');
+        assert.strictEqual((await updates()).length, before.updates, 'review does not announce an old page');
         r = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
-        assert.ok(r.text.includes('<meta name="robots" content="index, follow">'));
-        const headHtml = (/<header>[\s\S]*?<\/header>/.exec(r.text) || [''])[0];
-        const footHtml = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(r.text) || [''])[0];
-        assert.ok(!headHtml.includes('wk-facts') && !headHtml.includes('wk-review') && !headHtml.includes('wk-ai'), 'the page head facts, review badges and AI provenance banner are removed');
-        assert.ok(footHtml.includes('wk-ai-footer'), 'the AI provenance disclosure stays in the revision footer');
-        assert.ok(footHtml.includes('Reviewed by a person') && footHtml.includes('wk-review-footer'), 'the footer credits the person review');
-        assert.ok(!footHtml.includes('Not yet reviewed by a person'));
-        const waiting = await H.req(h, 'GET', `/w/openvibe/${legacy.page.slug}`);
-        const waitingHead = (/<header>[\s\S]*?<\/header>/.exec(waiting.text) || [''])[0];
-        const waitingFoot = (/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(waiting.text) || [''])[0];
-        assert.ok(!waitingHead.includes('wk-review') && !waitingHead.includes('wk-ai'), 'no review badge or provenance banner in the page head');
-        assert.ok(waitingFoot.includes('Not yet reviewed by a person') && waitingFoot.includes('wk-review-footer'), 'the unreviewed state stays in the footer');
-        assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('http://wiki.test/w/openvibe/openvibe-search'));
-        assert.ok((await H.req(h, 'GET', '/feed.atom')).text.includes('http://wiki.test/w/openvibe/openvibe-search'));
-        assert.ok((await H.req(h, 'GET', '/feed.json')).json.items.some((i) => i.url === 'http://wiki.test/w/openvibe/openvibe-search'));
-        // The form disappears for a reviewed revision; other pages still wait.
-        hist = await H.req(h, 'GET', '/w/openvibe/openvibe-search/history', { cookie: H.cookieFor(tok(editor)) });
-        assert.ok(!hist.text.includes('Reviewed — correct'));
-        assert.ok(hist.text.includes('reviewed by a person'));
-        assert.ok((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-events'), 'unreviewed eligible neighbors are not held');
-
-        // A second identical approval records the review but sends nothing new (same document).
-        const count = (await indexEvents()).length;
-        r = await H.req(h, 'POST', url, { token: H.serviceToken({ cap: ['wiki.revision.publish'] }), headers: { 'X-OV-Subject': editor }, body: { decision: 'approved' } });
-        assert.strictEqual(r.status, 201, r.text);
-        assert.strictEqual(r.json.indexable, true);
-        assert.strictEqual(r.json.action, null);
-        assert.strictEqual((await indexEvents()).length, count);
-
-        // "Needs changes" takes it out again: tombstone + wiki.page.updated, gone from the sitemap.
+        assert.ok(r.text.includes('noindex'));
+        assert.ok(r.text.includes('Reviewed by a person'), 'an actual historical person review remains an honest audit');
+        assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-search'));
         r = await H.req(h, 'POST', url, { token: tok(staff, 'admin'), body: { decision: 'rejected', note: 'Status is out of date' } });
         assert.strictEqual(r.status, 201, r.text);
         assert.strictEqual(r.json.indexable, false);
-        assert.deepStrictEqual(r.json.reasons, ['ai_generated_unreviewed']);
-        assert.strictEqual((await indexEvents()).pop().event_type, 'wiki.index_document.deleted');
-        assert.strictEqual((await updates()).length, before.updates + 2);
-        assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('openvibe-search'));
-        const rejectedPage = await H.req(h, 'GET', '/w/openvibe/openvibe-search');
-        assert.ok(!(/<header>[\s\S]*?<\/header>/.exec(rejectedPage.text) || [''])[0].includes('wk-review'), 'no review badge in the page head');
-        assert.ok((/<footer class="wk-meta">[\s\S]*?<\/footer>/.exec(rejectedPage.text) || [''])[0].includes('Not yet reviewed by a person'), 'the footer says it is unreviewed');
-
-        // The legacy-labelled row is reviewable the same way.
+        assert.strictEqual((await updates()).length, before.updates);
         await h.svc.reviewRevision(space.id, 'legacy-import', 1, { decision: 'approved' }, { kind: 'user', subject: editor });
-        assert.strictEqual((await h.svc.publishedPublic()).find((x) => x.page.id === legacy.page.id).decision.indexable, true);
+        assert.strictEqual((await h.svc.publishedPublic()).find((x) => x.page.id === legacy.page.id).decision.indexable, false);
 
         // Human revisions and AI proposals are unaffected: a pending proposal goes through its own review.
         const prop = await h.svc.propose({ space: 'openvibe', pageId: page.id, body: `${data.pages[6].body} x`, workflow: { id: 'wiki.generate_page', runId: 'run_9' } }, { kind: 'service', service: 'svc:ai', subject: null });
@@ -153,7 +108,7 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
     await h1.stop({ keepDb: true });
     const h2 = await H.boot({ db: shared, env: { WIKI_GATE_MIN_WORDS: '80' } });
     const ev = (await H.outbox(h2)).filter((e) => e.subject.id === page.id && e.event_type.startsWith('wiki.index_document.')).pop();
-    assert.strictEqual(ev.event_type, 'wiki.index_document.upserted');
+    assert.strictEqual(ev.event_type, 'wiki.index_document.deleted');
     assert.ok(ev.subject.revision > old);
     const n = (await H.outbox(h2)).length;
     await h2.stop({ keepDb: true });

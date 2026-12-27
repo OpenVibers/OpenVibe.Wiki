@@ -69,7 +69,7 @@ function aiAssistedImport(rec) {
 
 /** Gate facts for a revision's authorship: keep AI-assisted import provenance and review state. */
 function authorshipGateFacts(rec, review) {
-    const out = { authorship: { mode: aiAssistedImport(rec) ? 'ai' : rec.mode, reviewed: reviewKind.approved(review) } };
+    const out = { authorship: { mode: aiAssistedImport(rec) ? 'ai' : rec.mode, reviewed: rec.mode === 'ai' || aiAssistedImport(rec) ? reviewKind.isAiEditorReview(review) : reviewKind.approved(review) } };
     if (rec.stubProvider) out.stubProvider = true;
     return out;
 }
@@ -78,6 +78,10 @@ function authorshipGateFacts(rec, review) {
 function disclosureFor(rec, kinds = { person: null, ai_editor: null }) {
     const d = authorship.disclosure(rec, null);
     if (!d) return null;
+    if (rec.mode === 'ai' || aiAssistedImport(rec)) {
+        const label = reviewKind.aiEditorLabel(kinds.ai_editor);
+        return { ...d, short: 'Written with AI', long: label || 'Written with AI. Automatic checks pending; kept out of search.', reviewed: Boolean(label) };
+    }
     const labels = reviewKind.labelsFor(kinds);
     const imported = aiAssistedImport(rec);
     if (!labels.length) {
@@ -405,7 +409,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
     // keep that revision's AI text held until someone accepts it.
     const reviewRequired = (review) => review?.decision === 'rejected';
     const decideWith = (space, page, rev, cites, review) => seo.evaluate(gateFactsWith(space, page, rev, cites.length, review), {
-        policy: reviewRequired(review) ? { ...policy, requireAiReview: true } : policy,
+        policy: { ...policy, requireAiReview: true },
         now: now(),
     });
     async function decide(space, page, rev) {
@@ -419,7 +423,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
      * product event when the publication state moved. Both go to the outbox in the caller's transaction.
      * When the page stops (or starts) being public, its discussion thread follows after the commit.
      */
-    async function sync(before, pageId, actor, { updatedIfIndexChanged = false } = {}) {
+    async function sync(before, pageId, actor, { silentPublication = false } = {}) {
         const page = await q.pageById.get(pageId);
         const space = await q.spaceById.get(page.space_id);
         const eff = access.effectiveVisibility(space, page);
@@ -447,8 +451,8 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         const isPublic = state === 'published' && eff === 'public';
         if (wasPublic !== isPublic) followThread(page.id, isPublic ? 'public' : 'hidden');
         let action = hooks.actionFor(before && before.state ? before : null, after);
-        // A review changes only the gate decision: announce it when what Search holds changed.
-        if (!action && updatedIfIndexChanged && state === 'published' && indexChanged) action = 'updated';
+        // Search decisions never manufacture a publication or watcher notification.
+        if (silentPublication && (action === 'published' || action === 'updated')) action = null;
         if (action) {
             let evDoc = doc;
             if (doc.deleted && (action === 'published' || action === 'updated')) {
@@ -458,7 +462,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             }
             await emit(hooks.publicationEvent({
                 product: 'wiki', type: 'page', action, id: page.id, revision: page.published_revision || 0,
-                actor: hooks.subjectRef(actorId(actor)), document: evDoc, decision, now: now(),
+                actor: rev && (rev.meta.authorship?.mode === 'ai' || aiAssistedImport(rev.meta.authorship)) ? hooks.subjectRef('svc:wiki') : hooks.subjectRef(actorId(actor)), document: evDoc, decision, now: now(),
                 // The page's title rides along (contracts 0.366.0): the network's Feed names the page by it.
                 extra: { space: space.slug, slug: page.slug, visibility: eff, ...(page.title && (action === 'published' || action === 'updated') ? { title: String(page.title).slice(0, 200) } : {}) },
             }));
@@ -1188,7 +1192,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 isPublishedRevision,
                 authorship: rec, review, reviews: kindws, labels: reviewKind.labelsFor(kindws),
                 disclosure: rec ? disclosureFor(rec, kindws) : null,
-                needsReview: !!rec && aiAssistedImport(rec) && !reviewKind.isPersonReview(kindws.person),
+                needsReview: !!rec && aiAssistedImport(rec) && !reviewKind.isAiEditorReview(kindws.ai_editor),
                 proposal: proposal || null,
                 infobox,
                 citations: cites,
@@ -1276,7 +1280,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 reviews: kindws[i],
                 labels: reviewKind.labelsFor(kindws[i]),
                 aiAssisted: aiAssistedImport(r.meta && r.meta.authorship),
-                needsReview: aiAssistedImport(r.meta && r.meta.authorship) && !reviewKind.isPersonReview(kindws[i].person),
+                needsReview: aiAssistedImport(r.meta && r.meta.authorship) && !reviewKind.isAiEditorReview(kindws[i].ai_editor),
                 citationCount: (cites[i] || []).length,
             }));
         },
@@ -1328,29 +1332,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          */
         async pendingReviews(actor) {
             await roles(actor);
-            const items = [];
-            for (const x of await expandPublished(await q.allPublishedPublic.all())) {
-                if (!access.canEdit(x.space, actor)) continue;
-                if (x.decision && x.decision.indexable) continue;
-                const rec = x.rev.meta && x.rev.meta.authorship;
-                if (!rec || !x.decision.codes.some((c) => c === 'ai_generated_unreviewed' || c === 'stub_provider')) continue;
-                if (x.reviews.person) continue;   // a person's decision, approved or rejected, has been made for this revision
-                const ai = x.reviews.ai_editor;
-                if (ai && ai.decision === 'approved') continue;   // the AI editor approved it: published and indexable
-                items.push({
-                    site: 'wiki',
-                    kind: 'wiki_page',
-                    id: x.page.id,
-                    title: x.rev.fields.title || x.page.title,
-                    revision: x.page.published_revision,
-                    url: pageUrl(x.space, x.page),
-                    createdAt: new Date(x.page.revision_published_at || x.page.published_at || x.rev.createdAt).toISOString(),
-                    reasons: x.decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
-                    reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
-                    review: { method: 'POST', path: `/api/v1/pages/${encodeURIComponent(x.page.id)}/revisions/${x.page.published_revision}/review` },
-                });
-            }
-            return items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+            return []; // Content quality is owned by the automatic checker, including failures.
         },
 
         /**
@@ -1366,25 +1348,29 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             const out = [];
             const rows = await expandPublished(await q.allPublishedPublic.all());
             // Never reviewed first, oldest first; a rejection due again after them.
-            rows.sort((a, b) => (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
+            const expired = (x) => Number(byRevision.get(`${x.page.id}:${x.page.published_revision}`)?.expires_at || Infinity) <= now();
+            rows.sort((a, b) => Number(expired(b)) - Number(expired(a)) || (Boolean(a.reviews.ai_editor) - Boolean(b.reviews.ai_editor)) || (a.page.revision_published_at || 0) - (b.page.revision_published_at || 0));
             for (const x of rows) {
                 const retry = byRevision.get(`${x.page.id}:${x.page.published_revision}`);
                 if (retry && Number(retry.not_before) > now()) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
                 if (!rec || !(rec.mode === 'ai' || aiAssistedImport(rec) || rec.stubProvider)) continue;
-                if (x.reviews.person) continue;
                 // An AI editor's rejection is looked at again after REVIEW_AGAIN_MS (better sources, a better model);
                 // its approval stands.
                 const ai = x.reviews.ai_editor;
-                if (ai && (ai.decision === 'approved' || !(Date.parse(ai.reviewedAt) < now() - REVIEW_AGAIN_MS))) continue;
+                if (reviewKind.isAiEditorReview(ai)) continue;
+                if (retry?.expires_at && Number(retry.expires_at) > now()) continue;
                 const [cites] = await citations.forRevisions([{ entityId: x.page.id, revision: x.page.published_revision }]);
-                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [], previousClaim: retry ? retry.claim_id : null, aiEditor: ai || null });
+                const normalize = (v) => String(v).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+                const others = rows.filter((p) => p.page.id !== x.page.id);
+                const words = new Set(normalize(x.page.title + ' ' + x.rev.content).split(' '));
+                out.push({ space: x.space, page: x.page, rev: x.rev, citations: cites || [], previousClaim: retry ? retry.claim_id : null, aiEditor: ai || null, repairs: Number(retry?.repairs) || 0, expired: Boolean(retry?.expires_at && Number(retry.expires_at) <= now()), duplicate: others.some((p) => normalize(p.rev.content) === normalize(x.rev.content)), existingPages: others.map((p) => ({ p, score: normalize(p.page.title + ' ' + p.rev.content).split(' ').reduce((n, w) => n + Number(words.has(w)), 0) })).sort((a, b) => b.score - a.score).slice(0, 20).map(({ p }) => ({ title: p.page.title.slice(0, 300), text: p.rev.content.slice(0, 4000) })) });
                 if (out.length >= limit) break;
             }
             return out;
         },
 
-        // Five minutes covers source fetching and a three-minute AI call. No transaction spans I/O.
+        // Fifteen minutes covers the independent check and one repair. No transaction spans I/O.
         async claimAiEditorReview(pageId, revision, previousClaim, claimId) {
             return await tx(async () => {
                 if (!await lockAiEditorPage(pageId, revision)) return null;
@@ -1393,7 +1379,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                     VALUES (?, ?, ?, ?) ON CONFLICT (page_id, revision) DO UPDATE
                     SET not_before = EXCLUDED.not_before, claim_id = EXCLUDED.claim_id
                     WHERE wiki_ai_editor_retries.claim_id = ? AND wiki_ai_editor_retries.not_before <= ?
-                    RETURNING failures, spent`).get(pageId, revision, at + 5 * 60_000, claimId, previousClaim, at);
+                    RETURNING failures, spent`).get(pageId, revision, at + 15 * 60_000, claimId, previousClaim, at);
             });
         },
 
@@ -1417,7 +1403,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
          * The AI editor's verdict on one published revision, under svc:wiki.ai-editor (internal, never on HTTP): the same
          * record and index update as a review over the API by a principal holding wiki.review.ai_editor.
          */
-        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null, failures = 0 } = {}) {
+        async recordAiEditorReview(pageId, revision, { decision, note = null, claimId = null, failures = 0, automaticCheck = null, terminal = false } = {}) {
             if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
             const n = Number(revision);
             // A "could not finish" verdict keeps its try count: OpenVibe.AI keeps a run's key for AI_RUN_RETENTION_DAYS
@@ -1429,12 +1415,53 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 if (!page) return null;
                 if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = 0, claim_id = 'done:' || claim_id
                     WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(tries, pageId, n, claimId, now())) return null;
-                // A person decided while the run was open: theirs stands (the index gate reads the latest review).
-                if ((await reviews.latestByKind(page.id, n)).person) return null;
+                if (terminal) await db.prepare(`INSERT INTO wiki_ai_editor_retries (page_id, revision, claim_id, not_before, expires_at)
+                    VALUES (?, ?, 'terminal', 0, ?) ON CONFLICT (page_id, revision) DO UPDATE
+                    SET expires_at = COALESCE(wiki_ai_editor_retries.expires_at, excluded.expires_at)`).run(pageId, n, now() + 30 * 86400000);
                 const b = await before(page);
-                const review = await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note });
+                const review = await reviews.recordAiEditor({ entityId: page.id, revision: n, principal: actor.service, decision, note, automaticCheck });
                 await sync(b, page.id, actor, { updatedIfIndexChanged: true });
                 return review;
+            });
+        },
+
+        // Maintenance writes use the same revision lock as publication. A newer draft always wins.
+        async repairAiEditorPage(x, result, claimId) {
+            const n = x.page.published_revision;
+            const actor = { kind: 'system', service: 'svc:wiki.ai-editor', subject: null };
+            return tx(async () => {
+                const page = await lockAiEditorPage(x.page.id, n);
+                if (!page || !await svc.aiEditorReviewIsCurrent(page.id, n, claimId) || await revisions.headNumber(page.id) !== n) return false;
+                const retry = await db.prepare('SELECT repairs FROM wiki_ai_editor_retries WHERE page_id = ? AND revision = ?').get(page.id, n);
+                if (Number(retry?.repairs) >= 1 || result.synthetic || !result.provenance?.model) return false;
+                const paragraphs = result.output?.paragraphs || [];
+                if (!paragraphs.length || result.output.gaps?.length) return false;
+                const b = await before(page);
+                const rec = authorship.record({ mode: 'ai', workflow: { id: 'publishing.repair_cited', runId: result.id, model: result.provenance.model } });
+                const fields = { ...x.rev.fields, summary: result.output.summary || null, infobox: [] };
+                const { revision } = await revisions.create({ entityId: page.id, expectedRevision: n,
+                    content: checkBody(paragraphs.map((p) => p.text).join('\n\n')), fields, meta: { authorship: rec },
+                    author: null, message: 'Automatic source-based repair', allowUnchanged: true });
+                await writeRevisionExtras(x.space, page, revision, []);
+                await carryCitations(page, n, revision.number, 'all', actor);
+                await q.setPublished.run({ n: revision.number, title: fields.title, t: page.revision_published_at || page.published_at || now(), id: page.id });
+                await db.prepare(`INSERT INTO wiki_ai_editor_retries (page_id, revision, repairs, claim_id, not_before)
+                    VALUES (?, ?, 1, 'repair', 0) ON CONFLICT (page_id, revision) DO UPDATE SET repairs = 1`).run(page.id, revision.number);
+                await sync(b, page.id, actor, { silentPublication: true });
+                return true;
+            });
+        },
+
+        async expireAiEditorPage(x, claimId) {
+            return tx(async () => {
+                const page = await lockAiEditorPage(x.page.id, x.page.published_revision);
+                if (!page || !await svc.aiEditorReviewIsCurrent(page.id, page.published_revision, claimId)) return false;
+                const retry = await db.prepare('SELECT expires_at FROM wiki_ai_editor_retries WHERE page_id = ? AND revision = ?').get(page.id, page.published_revision);
+                if (!retry?.expires_at || Number(retry.expires_at) > now()) return false;
+                const b = await before(page);
+                await q.setState.run('unpublished', now(), page.id);
+                await sync(b, page.id, { kind: 'system', subject: null }, { silentPublication: true });
+                return true;
             });
         },
 

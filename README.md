@@ -8,7 +8,8 @@
 **Status:** alpha (roadmap Wave 16, Wiki half). **Public at https://openvibe.wiki since 2026-09-23**
 (the launch release also removed the domain from [OpenVibe.Sites](https://github.com/OpenVibers/OpenVibe.Sites)).
 The official space began with 42 AI-assisted seed pages, one for each network repository. Pages disclose
-whether a person reviewed them; lack of a review does not alone prevent eligible content from being indexed.
+their AI origin. AI text becomes eligible for search only after an independent automatic source check.
+See [automatic checks](docs/automatic-checks.md).
 **Domain:** `openvibe.wiki` · **Port:** 4800 · **Service id:** `wiki`
 **Plan:** OpenVibe End-to-End Realignment & Implementation Plan, revision 3 — roadmap Wave 16, §15.13, §29, §32.
 **License:** AGPL-3.0 (same as every OpenVibe service).
@@ -191,13 +192,14 @@ and, with the workers on (production), flushes it every minute and runs the rete
   about the network's repositories, summarised from their README/STATUS files at pinned commits,
   each cited with a GitHub permalink and retrieval time, authorship recorded as `imported` with
   `importedFrom.aiAssisted: true` ("summarised with AI assistance"). Idempotent. Being generated
-  text, the pages are published and readable with that disclosure ("Not yet reviewed by a person").
-  Eligible pages appear in discovery even without a separate review. An explicit "Needs changes"
-  verdict keeps that revision out until it is accepted.
+  text, the pages stay out of search until automatic checks pass. Old seeds without writer provenance
+  are remade once with a recorded model, then checked by a different model. Failed text is held with
+  its reason and unpublished after thirty days.
 - **Reviewing revisions**: owners and editors (people) review an existing AI-assisted revision from
   the history view ("Reviewed — correct" / "Needs changes") or `POST /api/v1/pages/:id/revisions/:n/review`.
   The review goes into the append-only review log; for the published revision the gate is
-  re-evaluated and a changed Search document goes out (with `wiki.page.updated`). Imported rows
+  re-evaluated and only a changed Search document goes out; a review never emits `wiki.page.updated`.
+  Human reviews remain audit history; they do not substitute for the automatic evidence required for AI text. Imported rows
   written before the flag existed are recognised by their "AI assistance" label, and at boot Wiki
   re-sends Search any document whose indexability changed (`reconcileIndex`, idempotent).
 
@@ -444,8 +446,8 @@ held (plan §12.12); the launch release went out on 2026-09-23:
 
 The launch release removed `openvibe.wiki` from `OpenVibe.Sites/sites.json`, switched routing to this
 service and opened its Network hub entry in the same release. A placeholder is never counted as an
-implemented service. Still open: a person's review of the 42 seed pages (until then they stay
-`noindex`).
+implemented service. The automatic worker checks the seed backlog; pages remain `noindex` until
+their own revision passes. Deployment and live model results must be verified before claiming it drained.
 
 ---
 

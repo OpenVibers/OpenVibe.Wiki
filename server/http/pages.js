@@ -433,7 +433,7 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
             revision_published_at: page.revision_published_at ? new Date(page.revision_published_at).toISOString() : null,
             revision_created_at: v.revision.createdAt,
             authorship: v.authorship ? {
-                mode: v.authorship.mode, workflow: v.authorship.workflow || null,
+                mode: v.authorship.mode, ai_assisted: v.authorship.mode === 'ai' || Boolean(v.authorship.importedFrom?.aiAssisted) || /AI assistance/i.test(v.authorship.importedFrom?.label || ''), workflow: v.authorship.workflow || null,
                 reviewed: Boolean(v.labels && v.labels.length),
                 labels: v.labels || [],
                 reviews: {

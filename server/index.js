@@ -128,7 +128,15 @@ async function start({ config, db: givenDb = null, now = () => Date.now(), fetch
         // quoted sources; an approval indexes the page.
         if (platform.ai.configured) {
             const editor = require('./wiki/ai-editor').createAiEditor({ svc, platform, log, fetchImpl });
-            timers.push(setInterval(() => editor.sweep().catch((err) => log.warn(`[Wiki] AI editor: ${err.message}`)), 10 * 60 * 1000));
+            let checking = false;
+            const check = async () => {
+                if (checking) return;
+                checking = true;
+                try { await editor.sweep(); } catch (err) { log.warn(`[Wiki] AI editor: ${err.message}`); }
+                finally { checking = false; }
+            };
+            void check();
+            timers.push(setInterval(check, 60 * 1000));
         }
         timers.push(setInterval(() => platform.outbox.refreshCounts().catch(() => {}), 30 * 1000));
         // wiki.projects on Network (Contracts 0.41.0): people whose spaces or roles changed, every minute.

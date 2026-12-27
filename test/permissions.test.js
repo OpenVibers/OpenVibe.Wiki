@@ -143,7 +143,7 @@ const H = require('./helpers');
         const ed = await H.req(h, 'GET', `/w/garden/tomatoes?rev=${n}`, { cookie: H.cookieFor(tok(editor)) });
         assert.strictEqual(ed.status, 200);
         assert.ok(ed.text.includes('AI proposal waiting for a person'));
-        assert.ok(ed.text.includes('Not yet reviewed by a person') && ed.text.includes('wk-review-footer'), 'the unreviewed state is in the footer');
+        assert.ok(ed.text.includes('automatic') && ed.text.includes('wk-review-footer'), 'the unreviewed state is in the footer');
         // A service cannot approve (reviews are by people); a viewer cannot either.
         r = await H.req(h, 'POST', `/api/v1/proposals/${prop.id}/review`, { token: H.serviceToken({ client: 'ai', cap: ['wiki.revision.publish'] }), body: { decision: 'approved' } });
         assert.strictEqual(r.status, 403);
@@ -154,11 +154,11 @@ const H = require('./helpers');
         assert.strictEqual(r.json.published, true);
         const shown = await H.req(h, 'GET', '/w/garden/tomatoes');
         assert.ok(shown.text.includes('Proposed by a workflow'));
-        assert.ok(shown.text.includes('AI-generated') && shown.text.includes('wk-ai-footer'), 'the AI authorship disclosure stays in the revision footer');
+        assert.ok(shown.text.includes('Written with AI') && shown.text.includes('wk-ai-footer'), 'the AI authorship disclosure stays in the revision footer');
         assert.ok(shown.text.includes('Reviewed by a person') && shown.text.includes('wk-review-footer'), 'the review status moves to the footer');
-        const doc = (await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted' && e.subject.id === pageId).pop().payload;
-        assert.strictEqual(doc.authorship, 'ai_generated');
-        assert.ok(doc.provenance.some((p) => p.service === 'ai' && p.type === 'run' && p.id === 'run_01'));
+        assert.ok(shown.text.includes('noindex'), 'publication intent is not an independent source check');
+        const lastIndex = (await H.outbox(h)).filter((e) => /^wiki\.index_document\./.test(e.event_type) && e.subject.id === pageId).pop();
+        assert.strictEqual(lastIndex.event_type, 'wiki.index_document.deleted');
         r = await H.req(h, 'POST', `/api/v1/proposals/${prop.id}/review`, { token: tok(editor), body: { decision: 'rejected' } });
         assert.strictEqual(r.status, 409, 'a proposal is reviewed once');
         // The proposing service can read its proposal's state.

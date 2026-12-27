@@ -170,7 +170,7 @@ const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n =
 // The questions the home answers, shown on the page and given to search engines as FAQPage (only what is on the page).
 const FAQ = [
     { q: 'Who can start a wiki?', a: 'Anyone signed in with an OpenVibe account. A wiki can be public, for members (any signed-in account), for its owner\'s OpenVibe.VIP members, or private to the people given a role in it. Its owner picks the editors.' },
-    { q: 'Who writes the OpenVibe wiki?', a: 'OpenVibe staff. Each page summarises one product or library from its README and STATUS files at a pinned commit, and cites those files. Pages written with AI assistance say so at the top and stay out of search engines until a person reviews them.' },
+    { q: 'Who writes the OpenVibe wiki?', a: 'OpenVibe staff. Each page summarises one product or library from its README and STATUS files at a pinned commit, and cites those files. Pages written with AI assistance say so at the top and stay out of search engines until an independent automatic check passes.' },
     { q: 'Can I see what changed on a page?', a: 'Yes. Every page keeps each published revision. Its history compares any two revisions word by word or line by line, and its sources view lists what each revision cited.' },
     { q: 'Where do I talk about a page?', a: 'Each page has a discussion thread on OpenVibe.Community, shown under the page. Sign in with your OpenVibe account to post.' },
     { q: 'How do I follow changes?', a: 'The whole site and each public wiki have Atom and JSON feeds, and signed-in readers can watch a page. Every public page is also served as JSON: add .json to its address.' },
@@ -348,7 +348,7 @@ ${error ? notice('error', error) : ''}
 ${actor && actor.subject ? '' : html`<p class="wk-notice wk-info" id="wk-vibe-signin">Vibing a wiki needs an OpenVibe account: it runs AI in your name, up to ${String(perPersonDay)} a day. <a href="/auth/login?next=${e(vibeNext(topic))}">Sign in</a> and ${topic ? 'your topic stays' : 'you come back here'}. Reading the wikis people vibed needs no account.</p>`}
 ${vibeForm({ actor, topic })}
 <ol class="wk-vibe-how"><li><b>Research</b><span>Pages and pictures about your topic, each kept with its link, licence and when it was read.</span></li><li><b>Plan</b><span>A main page, then the people, places, works and ideas the sources cover.</span></li><li><b>Write</b><span>Every page cites its sources and credits its pictures. Then the wiki is yours to edit.</span></li></ol>
-<p class="wk-muted">The text is written by AI and says so on every page; search engines are asked to wait until a person has checked each page. You can vibe ${String(perPersonDay)} wikis a day.</p>
+<p class="wk-muted">The text is written by AI and says so on every page; each page is checked automatically against its sources by a different model before it enters search. You can vibe ${String(perPersonDay)} wikis a day.</p>
 </section>
 ${mine.length ? html`<section class="sc-sec" aria-labelledby="wk-mine-h"><h2 id="wk-mine-h">Your wikis</h2><ul class="wk-vibe-mine">${mine.map((v) => html`<li><a href="/vibe/${v.id}">${v.space.name}</a> <span class="wk-tag">${VIBE_STATUS[v.status] || v.status}</span> <span class="wk-muted">${v.done} of ${v.total || '…'} pages</span></li>`)}</ul></section>` : ''}
 ${recent.length ? html`<section class="sc-sec" aria-labelledby="wk-vrecent-h"><h2 id="wk-vrecent-h">Wikis people vibed</h2>${raw(vibeCards(recent))}</section>` : ''}`;
@@ -532,9 +532,9 @@ function pageFacts(v, base) {
         badges.push(html`<span class="wk-review wk-review--ok">Reviewed by a person${r.reviewedAt ? html` ${t(r.reviewedAt)}` : ''}</span>`);
     }
     if (reviewKind.isAiEditorReview(kinds.ai_editor)) {
-        badges.push(html`<span class="wk-review wk-review--ai">Checked by OpenVibe's AI editor ${t(kinds.ai_editor.reviewedAt)}</span>`);
+        badges.push(html`<span class="wk-review wk-review--ai">${reviewKind.aiEditorLabel(kinds.ai_editor)}</span>`);
     }
-    if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Not yet reviewed by a person</span>`);
+    if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Written with AI; automatic check pending</span>`);
     const badge = badges.length ? html`<span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span>` : '';
     return html`<p class="wk-facts">${facts.map((f, i) => html`<span>${i ? html`<span aria-hidden="true"> · </span>` : ''}${f}</span>`)}${badge ? html` ${badge}` : ''}</p>`;
 }
@@ -561,8 +561,8 @@ function reviewBadge(v) {
         const r = kinds.person;
         badges.push(html`<span class="wk-review wk-review--ok">Reviewed by a person${r.reviewedAt ? html` ${t(r.reviewedAt)}` : ''}</span>`);
     }
-    if (reviewKind.isAiEditorReview(kinds.ai_editor)) badges.push(html`<span class="wk-review wk-review--ai">Checked by OpenVibe's AI editor ${t(kinds.ai_editor.reviewedAt)}</span>`);
-    if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Not yet reviewed by a person</span>`);
+    if (reviewKind.isAiEditorReview(kinds.ai_editor)) badges.push(html`<span class="wk-review wk-review--ai">${reviewKind.aiEditorLabel(kinds.ai_editor)}</span>`);
+    if (!badges.length && ai) badges.push(html`<span class="wk-review wk-review--no">Written with AI; automatic check pending</span>`);
     return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span></p>` : '';
 }
 
@@ -616,6 +616,7 @@ ${raw(discussionHtml(discussion, { space, page, actor }))}${relatedPlace(space, 
  */
 function revisionBy(r, who) {
     const mode = r.meta && r.meta.authorship && r.meta.authorship.mode;
+    if (mode === 'ai' || r.aiAssisted) return html`OpenVibe.Wiki`;
     if (mode === 'imported') return html`Imported`;
     const a = String(r.author || '');
     const p = a && who ? who.get(a) : null;
@@ -637,16 +638,15 @@ ${list.map((r, i) => html`<tr${r.published ? raw(' class="wk-live"') : ''}><td d
 <td data-label="Saved">${t(r.createdAt)}</td><td data-label="By">${revisionBy(r, who)}</td>
 <td data-label="Kind">${r.kind}${r.meta && r.meta.authorship && r.meta.authorship.mode !== 'human' ? html` · ${r.meta.authorship.mode === 'ai' ? 'AI-generated' : r.meta.authorship.mode}` : ''}${r.proposal ? html` · proposal ${r.proposal.status}` : ''}</td>
 <td data-label="Note">${r.message || ''} <a class="wk-muted" href="${base}/sources?rev=${String(r.number)}">${String(r.citationCount)} source(s)</a>
-${r.aiAssisted ? html` <span class="wk-tag">${r.needsReview ? 'AI-assisted, not yet reviewed' : (r.labels && r.labels.length ? r.labels.map((l) => l.charAt(0).toLowerCase() + l.slice(1)).join(', ') : 'AI-assisted')}</span>` : ''}
+${r.aiAssisted ? html` <span class="wk-tag">${r.needsReview ? 'Written with AI; automatic check pending' : (r.labels && r.labels.length ? r.labels.map((l) => l.charAt(0).toLowerCase() + l.slice(1)).join(', ') : 'AI-assisted')}</span>` : ''}
 ${canEdit && !r.published ? html` <a href="${base}/revert?to=${String(r.number)}">revert to this</a>` : ''}
 ${canEdit && !r.published && (!r.proposal || r.proposal.status === 'approved') ? html` <a href="${base}/publish?rev=${String(r.number)}">publish this</a>` : ''}</td></tr>`)}
 </tbody></table>
 ${list.length > 1 ? html`<p><button type="submit">Compare selected revisions</button></p>` : ''}
 </form>
-${canEdit && list.some((r) => r.needsReview) ? html`<h2>Waiting for a person's review</h2>
-<p class="wk-muted">These revisions were written with AI assistance. Search engines are told not to index them, and they stay out of sitemaps, feeds and search, until a person checks them against their sources.</p>
-<ul class="wk-review">${list.filter((r) => r.needsReview).map((r) => html`<li><a href="${base}?rev=${String(r.number)}">Revision ${String(r.number)}</a>${r.published ? ' (published)' : ''}${r.review ? html` · last review: ${r.review.decision === 'rejected' ? 'needs changes' : r.review.decision}${r.review.reviewerKind === 'ai_editor' ? ' (AI editor)' : ' (a person)'}` : ''}
-<form method="post" action="${base}/review" class="wk-inline"><input type="hidden" name="revision" value="${String(r.number)}"><label class="wk-sr" for="wk-note-${String(r.number)}">Review note</label><input id="wk-note-${String(r.number)}" type="text" name="note" maxlength="2000" placeholder="Note (optional)"> <button type="submit" name="decision" value="approved">Reviewed — correct</button> <button type="submit" name="decision" value="rejected">Needs changes</button></form></li>`)}</ul>` : ''}
+${canEdit && list.some((r) => r.needsReview) ? html`<h2>Automatic checks</h2>
+<p class="wk-muted">Published AI revisions are checked against their sources by a different model. A failing revision is repaired once, checked again, and kept out of search with its reason if it still fails. After 30 days it is withdrawn.</p>
+<ul class="wk-review">${list.filter((r) => r.needsReview).map((r) => html`<li><a href="${base}?rev=${String(r.number)}">Revision ${String(r.number)}</a>${r.published ? ' (published)' : ''}${r.review && r.review.decision === 'rejected' ? html` · ${r.review.note || 'The automatic check did not pass.'}` : ' · automatic check pending'}</li>`)}</ul>` : ''}
 </section>`;
 }
 
@@ -734,7 +734,7 @@ ${result.skipped.length ? html`<p>Left alone: ${result.skipped.map((x, i) => htm
 <label>Where the text comes from (shown on each page as "Imported from …") <input type="text" name="source" maxlength="200" value="${values.source || ''}"></label>
 <label>Pages that already exist <select name="on_existing"><option value="fail"${values.on_existing !== 'skip' ? raw(' selected') : ''}>stop: import nothing</option><option value="skip"${values.on_existing === 'skip' ? raw(' selected') : ''}>leave them alone, import the rest</option></select></label>
 <label class="wk-check"><input type="checkbox" name="publish" value="1"${values.publish ? raw(' checked') : ''}> Publish the imported pages (otherwise they are drafts only editors see)</label>
-<label class="wk-check"><input type="checkbox" name="ai_assisted" value="1"${values.ai_assisted ? raw(' checked') : ''}> The text was written with AI assistance (search engines skip each page until a person reviews it)</label>
+<label class="wk-check"><input type="checkbox" name="ai_assisted" value="1"${values.ai_assisted ? raw(' checked') : ''}> The text was written with AI assistance (search engines skip each page until automatic checks pass)</label>
 <p><button type="submit">Import</button></p></form></section>`;
 }
 

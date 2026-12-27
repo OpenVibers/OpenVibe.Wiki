@@ -1,53 +1,26 @@
 'use strict';
-/**
- * OpenVibe.Wiki's AI editor checks whether published AI-assisted pages match their sources.
- * Eligible pages can already be indexable before this optional review. The sweep records an
- * ai_editor verdict (service.recordAiEditorReview): an approval adds "Checked by OpenVibe's AI
- * editor" without bypassing the other index gates; a rejection sets a hold and can enter
- * Network's review queue. It never writes text.
- *
- * The sources are the published revision's citations with their quoted text, or, for a file in one of OpenVibers' own
- * GitHub repositories (the OpenVibe wiki's READMEs), the whole file at that commit: the first sweep (12-15) rejected
- * pages whose details were in the README but not in the short quote kept with the citation. A citation with no text
- * supports nothing, so a page whose citations carry none is recorded as rejected without asking the model (a person
- * reviews it). A policy refusal is final, as News does it; the stub provider's verdict is never recorded. A page the
- * AI editor rejected is looked at again after REVIEW_AGAIN_MS (service.aiEditorQueue), unless a person decided.
- */
+/** Automatic checks of every public AI revision, including the backlog. One repair, then a
+ * dated hold; the service drops a still-failing revision after thirty days. */
 const crypto = require('crypto');
 
 const PER_TICK = 3;
-// A review whose run failed for that page (its answer did not fit the editor's form, its input was refused, or its key
-// met a different input) is asked again an hour later with a new key, at most REVIEW_TRIES times, then recorded as
-// rejected for a person (12-15: OpenVibe.AI answers a key it has seen with that same run, and a key it has seen with a
-// different input with idempotency.conflict, so one page's failed review came back on every tick, 26 times).
-// OpenVibe.AI keeps a finished run, and so its key, for AI_RUN_RETENTION_DAYS (30 by default; 12-24), so the 3-day
-// re-look of a page that could not be finished goes on from its try count (r3, r4, r5, then r6...): starting again at
-// zero would only replay the three failed runs and record "could not finish" again without asking. The release before
-// that kept the verdict with a count of 0: such a page (its latest verdict "could not finish", its count 0) goes on at
-// REVIEW_TRIES too. A run that ended failed for a reason not the page's (OpenVibe.AI restarted under it, no provider
-// answered, a quota) spent its key as well, so the next try, an hour on, is asked under a new one, r(failures + spent),
-// without counting towards "could not finish" (it replayed the stored failure on every tick before).
+// Transient infrastructure errors retry; three invalid runs become a dated automatic hold.
 const REVIEW_TRIES = 3;
 const REVIEW_RETRY_MS = 60 * 60 * 1000;
 const failedForThePage = (err) => /^(output|input)\.|^idempotency\./.test(String(err && err.code || ''));
-const COULD_NOT_FINISH = `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). A person reviews it.`;
+const COULD_NOT_FINISH = `OpenVibe's AI editor could not finish a review of this page (${REVIEW_TRIES} tries). It remains out of search.`;
 const couldNotFinish = (review) => Boolean(review && review.decision === 'rejected' && review.note === COULD_NOT_FINISH);
 
+const modelKey = (s) => String(s || '').toLowerCase().split('/').pop().replace(/^(openai|anthropic|google):/, '');
 const clean = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 
-/** The page's prose as paragraphs: headings, tables (the infobox), pictures, code and HTML left out, links as words. */
+/** Include the complete text, including tables and captions, in bounded chunks. */
 function paragraphsOf(markdown) {
-    return String(markdown || '').split(/\n\s*\n/).map((b) => b.trim())
-        .filter((b) => b && !/^(#{1,6}\s|\||!\[|```|<)/.test(b))
-        .map((b) => b
-            .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-            .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1')
-            .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-            .replace(/[*_`]/g, ''))
-        .map((t) => clean(t, 4000))
-        .filter((t) => t.length >= 20)
-        .slice(0, 60)
-        .map((text) => ({ text, citations: [] }));
+    const text = String(markdown || '').trim();
+    if (text.length > 60 * 4000) throw Object.assign(new Error('The complete text exceeds the checker limit'), { code: 'input.too_large' });
+    const out = [];
+    for (let i = 0; i < text.length; i += 4000) out.push({ text: text.slice(i, i + 4000), citations: [] });
+    return out;
 }
 
 // A file in one of OpenVibers' own public repositories, at a commit: read whole from raw.githubusercontent.com.
@@ -68,54 +41,65 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
 
     async function reviewOne(x, tries = 0, claimId = null) {
         const n = x.page.published_revision;
-        const cites = (x.citations || []).slice(0, 50);
-        const record = async (decision, note) => await svc.recordAiEditorReview(x.page.id, n, { decision, note, claimId }) ? decision : null;
-        const sources = await Promise.all(cites.map(async (c) => {
-            const content = (await ownFile(c.url, fetchImpl)) || (c.quote && c.quote.text ? String(c.quote.text).slice(0, 20000) : null);
-            return {
-                source_type: 'wiki',
-                ...(c.url ? { url: String(c.url).slice(0, 2000) } : {}),
-                title: clean(c.title || c.url || 'Source', 500),
-                ...(content ? { content } : {}),
-            };
-        }));
-        const paragraphs = paragraphsOf(x.rev.content);
-        if (!sources.some((s) => s.content)) {
-            return await record('rejected', 'Its sources carry no quoted text, so nothing could be checked against them. A person reviews it.');
-        }
-        if (!paragraphs.length) return await record('rejected', 'No paragraph to check.');
-        const input = {
-            site: 'OpenVibe.Wiki', kind: 'wiki page', title: clean((x.rev.fields && x.rev.fields.title) || x.page.title, 300) || 'Untitled',
-            paragraphs, sources,
-        };
-        // The key names what is checked (a README that changed is a new question; the same text, the same answer) and
-        // the try (a failed run is never asked for again under its own key).
-        const what = crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
-        // A new publication, an unpublish, a privacy change or a lost lease cancels this dispatch: checked after the
-        // sources are read and again after the service token is in hand, right before the run is created.
+        if (x.expired) return await svc.expireAiEditorPage(x, claimId) ? 'expired' : null;
         const current = () => svc.aiEditorReviewIsCurrent(x.page.id, n, claimId);
+        const record = async (note, automaticCheck = null, decision = 'rejected') => await svc.recordAiEditorReview(x.page.id, n,
+            { decision, note, claimId, automaticCheck, terminal: decision === 'rejected' }) ? decision : null;
+        const sources = (x.citations || []).map((c) => {
+            const m = OWN_GITHUB.exec(String(c.url || ''));
+            return { source_type: 'wiki', url: m ? `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}` : c.url,
+                title: clean(c.title || c.url || 'Source', 500) };
+        });
+        const writer = x.rev.meta?.authorship?.workflow?.model;
+        let paragraphs;
+        try { paragraphs = paragraphsOf([x.rev.content, x.rev.fields?.summary, JSON.stringify(x.rev.fields?.infobox || [])].filter(Boolean).join('\n\n')); }
+        catch { return record('The complete text exceeds the automatic checker limit. No partial approval is allowed; this revision expires after 30 days.'); }
+        const input = { site: 'OpenVibe.Wiki', kind: 'wiki page', title: clean(x.rev.fields?.title || x.page.title, 300),
+            paragraphs,
+            sources, automatic: true, ...(writer ? { writer_model: writer } : {}), existing_pages: x.existingPages || [] };
+        const repair = async (reason) => {
+            if (!await current()) return null;
+            if (!x.repairs && sources.length) {
+                try {
+                    const r = await ai.run('publishing.repair_cited', { title: input.title, paragraphs: input.paragraphs, sources, reason },
+                        { idempotencyKey: `wiki.auto-repair:${x.page.id}:${n}`, totalMs: 180000, beforeSend: current });
+                    if (await svc.repairAiEditorPage(x, r, claimId)) return 'repaired';
+                } catch (err) {
+                    if (!/^(policy|publication|input|output)\./.test(err.code || '')) throw err;
+                    reason += ` Repair failed: ${err.code}.`;
+                }
+            }
+            return record(reason);
+        };
+        if (!sources.length) return record('No cited sources. Kept out of search; this revision expires after 30 days.');
+        if (x.duplicate) return repair('This is a copy of an existing page.');
+        if (!writer) return repair('The original writer model was not recorded; remake with known provenance before independent checking.');
+        const what = crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex').slice(0, 16);
         if (!await current()) return null;
         let r;
         try {
-            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.ai-editor:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000, beforeSend: current });
+            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.auto-check:${x.page.id}:${n}:${what}:r${tries}`, totalMs: 180000, beforeSend: current });
         } catch (err) {
-            if (err && err.code === 'run.cancelled_before_send') return null;
-            if (!/^policy\./.test(String(err && err.code || ''))) throw err;
-            return await record('rejected', `OpenVibe's AI editor would not review this page (${String(err.code)}). A person reviews it.`);
+            if (err?.code === 'run.cancelled_before_send') return null;
+            if (!/^(policy|publication|input|output)\./.test(err?.code || '')) throw err;
+            return repair(`Automatic check failed: ${err.code}.`);
         }
         if (r.synthetic) return null;
         const out = r.output || {};
-        const problems = (Array.isArray(out.problems) ? out.problems : []).filter((p) => p && clean(p.text, 300));
-        const decision = out.decision === 'approved' && !problems.length ? 'approved' : 'rejected';
-        const note = [clean(out.note, 600), ...problems.slice(0, 5).map((p) => `- ${clean(p.text, 300)}`)].filter(Boolean).join('\n').slice(0, 2000) || null;
-        return await record(decision, note);
+        const evidence = out.automatic_check;
+        const problems = (out.problems || []).map((p) => clean(p.text, 300)).filter(Boolean);
+        const approved = out.decision === 'approved' && !problems.length && !out.gaps?.length &&
+            evidence?.policy === 'publication-check-1' && modelKey(evidence.writer_model) === modelKey(writer) && modelKey(evidence.reader_model) && modelKey(evidence.reader_model) !== modelKey(writer) &&
+            evidence.sources?.length === sources.length;
+        if (!approved) return repair([clean(out.note, 600), ...problems].filter(Boolean).join('\n') || 'The independent check did not pass.');
+        return record(clean(out.note, 1600), evidence, 'approved');
     }
 
     /** One tick: the oldest pages waiting, at most `limit`. AI down or refusing: the next tick tries again. */
     async function sweep({ limit = PER_TICK } = {}) {
-        if (!ai || !ai.configured) return 0;
         let done = 0;
         for (const x of await svc.aiEditorQueue({ limit })) {
+            if (!x.expired && (!ai || !ai.configured)) continue;
             const { id, published_revision: revision } = x.page;
             const claimId = crypto.randomUUID();
             const claim = await svc.claimAiEditorReview(id, revision, x.previousClaim, claimId);
@@ -131,7 +115,7 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
                 if (failedForThePage(err)) {
                     const k = failures + 1;
                     if (k % REVIEW_TRIES) await svc.deferAiEditorReview(id, revision, claimId, k, REVIEW_RETRY_MS);
-                    else if (await svc.recordAiEditorReview(id, revision, { claimId, failures: k, decision: 'rejected', note: COULD_NOT_FINISH })) done += 1;
+                    else if (await svc.recordAiEditorReview(id, revision, { claimId, failures: k, decision: 'rejected', note: COULD_NOT_FINISH, terminal: true })) done += 1;
                     continue;
                 }
                 if (err && err.runFinished) await svc.deferAiEditorReview(id, revision, claimId, failures, REVIEW_RETRY_MS, spent + 1);
