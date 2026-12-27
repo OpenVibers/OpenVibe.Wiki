@@ -1,9 +1,10 @@
 'use strict';
 /**
- * The 3-day re-look of a page the AI editor could not finish goes on from its try count. OpenVibe.AI keeps a finished
- * run, and so its key, for AI_RUN_RETENTION_DAYS (30 by default) and answers a key it has seen with that same run, a
- * failed one too. A re-look that started again at try zero would replay the three failed runs, never ask the model,
- * and record "could not finish" again. The stub below is that AI: a key it has seen gets its stored outcome back.
+ * A page the automatic check could not finish: three runs whose answers did not fit the form, an hour apart, each under
+ * a new key (OpenVibe.AI keeps a finished run, and so its key, for AI_RUN_RETENTION_DAYS and answers a key it has seen
+ * with that same run, a failed one too). Then a dated hold: "could not finish" with its try count kept, out of search,
+ * not looked at again (no re-look: the hold waits for its expiry), and withdrawn from publication after thirty days. The
+ * stub below is that AI: a key it has seen gets its stored outcome back.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -29,26 +30,26 @@ const DAYS = 24 * HOUR;
         // OpenVibe.AI: a key seen before answers with its stored run; only a new key reaches the model.
         const kept = new Map();
         const asked = [];
-        let broken = true;   // the model's answers for this page do not fit the editor's form
         const platform = { ai: { configured: true, run: async (workflow, input, opts) => {
             const key = opts.idempotencyKey;
             if (!kept.has(key)) {
                 const mine = key.split(':')[1] === stuck;
                 if (mine) asked.push(key);
-                kept.set(key, mine && broken ? { code: 'output.invalid' } : { output: { decision: 'approved', problems: [], note: 'Every paragraph says what its sources say.' } });
+                kept.set(key, mine ? { code: 'output.invalid' } : { output: H.automaticPass(input) });
             }
             const r = kept.get(key);
             if (r.code) throw Object.assign(new Error(r.code), { code: r.code });
             return { output: r.output, synthetic: false };
         } } };
         const fetchImpl = async (u) => ({ ok: true, text: async () => `The whole README of ${u}.` });
-        const tick = () => createAiEditor({ svc: h.svc, platform, log: H.quiet, fetchImpl }).sweep({ limit: 100 });
+        const svc = { ...h.svc, aiEditorQueue: async (o) => H.withWriter(await h.svc.aiEditorQueue(o)) };
+        const tick = () => createAiEditor({ svc, platform, log: H.quiet, fetchImpl }).sweep({ limit: 100 });
         const tries = (keys) => keys.map((k) => (/:r(\d+)$/.exec(k) || [0, '0'])[1]).map(Number);
         const reviewsOf = async () => await h.stores.reviews.history(stuck);   // oldest first
         const latest = async () => (await reviewsOf()).slice(-1)[0];
         const retry = async () => await h.db.prepare('SELECT failures FROM wiki_ai_editor_retries WHERE page_id = ? AND revision = ?').get(stuck, rev);
 
-        // Three failed tries an hour apart, then "could not finish" for a person; the count is kept.
+        // Three failed tries an hour apart, then "could not finish"; the count is kept.
         await tick();
         clock += HOUR + 60_000; await tick();
         clock += HOUR + 60_000; await tick();
@@ -60,33 +61,23 @@ const DAYS = 24 * HOUR;
         assert.strictEqual(await h.svc.recordAiEditorReview(stuck, rev, { claimId: 'expired', failures: 99, decision: 'rejected' }), null);
         assert.strictEqual(Number((await retry()).failures), 3);
 
-        // Still broken three days on: the re-look has three new tries of its own (r3, r4, r5; r0 would only replay the
-        // old failure), then "could not finish" again, and nothing more before the next three days.
-        clock += 3 * DAYS + 60_000;
-        assert.ok((await h.svc.aiEditorQueue({ limit: 500 })).some((x) => x.page.id === stuck), 'due again after three days');
-        await tick();
-        assert.deepStrictEqual(tries(asked), [0, 1, 2, 3], 'the re-look goes on at r3');
-        clock += HOUR + 60_000; await tick();
-        clock += HOUR + 60_000; await tick();
-        assert.deepStrictEqual(tries(asked), [0, 1, 2, 3, 4, 5]);
-        assert.match(String((await latest()).note), /could not finish a review of this page \(3 tries\)/);
-        assert.strictEqual((await reviewsOf()).length, 2, 'the re-look recorded its own verdict');
-        assert.strictEqual(Number((await retry()).failures), 6);
-        clock += HOUR + 60_000; await tick();
-        assert.deepStrictEqual(tries(asked), [0, 1, 2, 3, 4, 5], 'nothing more before three days');
-
-        // The model answers at the next re-look: asked under a new key, the page is approved and the count starts again.
-        broken = false;
-        clock += 3 * DAYS; await tick();
-        assert.deepStrictEqual(tries(asked), [0, 1, 2, 3, 4, 5, 6]);
-        assert.strictEqual((await reviewsOf()).length, 3);
-        const after = await latest();
-        assert.deepStrictEqual([after.reviewer, after.decision], ['svc:wiki.ai-editor', 'approved']);
+        // A dated hold: out of search with its reason, and not asked again (three days on, a month on: no re-look).
         const json = await H.req(h, 'GET', `/w/${first.space.slug}/${first.page.slug}.json`);
-        assert.strictEqual(json.json.authorship.reviews.ai_editor.decision, 'approved');
-        assert.strictEqual(Number((await retry()).failures), 0, 'a verdict the model gave starts the count again');
-        assert.ok(!(await h.svc.aiEditorQueue({ limit: 500 })).some((x) => x.page.id === stuck), 'an approval stands');
+        assert.strictEqual(json.json.indexability.indexable, false, 'a page that could not be checked stays out of search');
+        const hold = await h.db.prepare('SELECT expires_at FROM wiki_ai_editor_retries WHERE page_id = ? AND revision = ?').get(stuck, rev);
+        assert.strictEqual(Number(hold.expires_at), clock + 30 * DAYS, 'the hold is dated thirty days on');
+        clock += 3 * DAYS + 60_000;
+        assert.ok(!(await h.svc.aiEditorQueue({ limit: 500 })).some((x) => x.page.id === stuck), 'not due again while held');
+        await tick();
+        assert.deepStrictEqual(tries(asked), [0, 1, 2], 'no re-look of a held page');
 
-        console.log('ai-editor-relook-tries: a re-look of a page that could not be finished goes on with new keys');
+        // Thirty days on, the still-failing revision is withdrawn, without asking the model again.
+        clock = Number(hold.expires_at) + 1;
+        assert.ok(await tick() >= 1);
+        assert.deepStrictEqual(tries(asked), [0, 1, 2]);
+        assert.strictEqual((await h.svc.pageById(stuck)).state, 'unpublished', 'the expired hold is withdrawn');
+        assert.strictEqual((await reviewsOf()).length, 1, 'withdrawal records no verdict');
+
+        console.log('ai-editor-relook-tries: a page that could not be checked gets three keyed tries, a dated hold, then withdrawal');
     } finally { await h.stop(); }
 })().catch((err) => { console.error(err); process.exit(1); });

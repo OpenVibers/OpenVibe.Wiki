@@ -78,10 +78,13 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
         if (!await current()) return null;
         let r;
         try {
-            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.auto-check:${x.page.id}:${n}:${what}:r${tries}`, totalMs: 180000, beforeSend: current });
+            r = await ai.run('publishing.review_cited', input, { idempotencyKey: `wiki.auto-check:${x.page.id}:${n}:${what}${tries ? `:r${tries}` : ''}`, totalMs: 180000, beforeSend: current });
         } catch (err) {
             if (err?.code === 'run.cancelled_before_send') return null;
-            if (!/^(policy|publication|input|output)\./.test(err?.code || '')) throw err;
+            // A refusal or a failed publication check is a verdict on the text: repair once. A run whose answer did not
+            // fit the form (output.*) or whose input was refused (input.*) is retried by the sweep under a new key,
+            // REVIEW_TRIES times, before the dated hold.
+            if (!/^(policy|publication)\./.test(err?.code || '')) throw err;
             return repair(`Automatic check failed: ${err.code}.`);
         }
         if (r.synthetic) return null;

@@ -97,7 +97,7 @@ const quiet = { warn() {} };
         const who = new Map([[A, { username: 'ann', displayName: 'Ann Lee' }], [B, { username: 'bob', displayName: 'bob' }]]);
         const out = String(views.historyPage({ space, page, list, who, canEdit: false }));
         const by = [...out.matchAll(/data-label="By">([\s\S]*?)<\/td>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').trim());
-        assert.deepStrictEqual(by, ['Ann Lee', 'someone', 'AI editor', 'Imported', 'bob']);
+        assert.deepStrictEqual(by, ['Ann Lee', 'someone', 'OpenVibe.Wiki', 'Imported', 'bob'], 'AI text is credited to the site');
         assert.ok(out.includes('title="@ann"'), 'the handle as the title');
         assert.ok(!/usr_[A-Za-z0-9]{10}/.test(out), 'never a raw id');
         // no names at all (the Network was slow): still no ids

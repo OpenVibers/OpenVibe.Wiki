@@ -138,7 +138,8 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         assert.ok((await H.outbox(h)).some((e) => e.event_type === 'wiki.page.published' && e.subject.id === spelt.id));
         assert.ok((await H.outbox(h)).some((e) => e.event_type === 'wiki.index_document.upserted' && e.subject.id === spelt.id));
 
-        // A cited AI-assisted import follows the normal gate; one without sources still cannot index.
+        // A cited AI-assisted import is published and readable but stays out of search until an independent automatic
+        // check of its revision passes; one without sources cannot index either way.
         r = await imp(tokOwner, { ai_assisted: true, publish: true, source: 'a model', pages: [
             { title: 'Barley', body: `Barley bread. ${H.LONG}`, citations: [{ url: 'https://barley.example/', retrievedAt: '2026-09-04' }] },
             { title: 'Unsourced grain', body: `No citations here. ${H.LONG}` },
@@ -146,14 +147,21 @@ const count = async (h, table) => (await h.db.prepare(`SELECT COUNT(*) AS n FROM
         assert.strictEqual(r.status, 201, r.text);
         r = await H.req(h, 'GET', '/w/bakery/barley');
         assert.strictEqual(r.status, 200);
-        assert.match(r.text, /<meta name="robots" content="index, follow">/);
-        assert.ok(r.text.includes('Not yet reviewed by a person'));
-        const barley = await H.req(h, 'GET', '/w/bakery/barley.json');
+        assert.match(r.text, /<meta name="robots" content="noindex, nofollow">/);
+        assert.ok(r.text.includes('Written with AI; automatic check pending'));
+        let barley = await H.req(h, 'GET', '/w/bakery/barley.json');
         const unsourced = await H.req(h, 'GET', '/w/bakery/unsourced-grain.json');
-        assert.deepStrictEqual(barley.json.indexability, { indexable: true, reasons: [] });
+        assert.deepStrictEqual(barley.json.indexability, { indexable: false, reasons: ['ai_generated_unreviewed'] });
         assert.strictEqual(unsourced.json.indexability.indexable, false);
         assert.ok(unsourced.json.indexability.reasons.includes('unsourced'));
-        assert.match((await H.req(h, 'GET', '/w/bakery/unsourced-grain')).text, /<meta name="robots" content="noindex, follow">/);
+        assert.match((await H.req(h, 'GET', '/w/bakery/unsourced-grain')).text, /<meta name="robots" content="noindex, nofollow">/, 'unsourced and unchecked: hidden');
+        assert.ok(!(await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.includes('/w/bakery/barley'), 'not in the sitemap before the check');
+        // The automatic check passes: then the cited import follows the normal gate, the unsourced one still cannot index.
+        await h.svc.recordAiEditorReview(barley.json.id, 1, { decision: 'approved', note: 'Independent check fixture',
+            automaticCheck: { policy: 'publication-check-1', writer_model: 'writer', reader_model: 'reader', checked_at: new Date().toISOString(), sources: [] } });
+        assert.match((await H.req(h, 'GET', '/w/bakery/barley')).text, /<meta name="robots" content="index, follow">/);
+        barley = await H.req(h, 'GET', '/w/bakery/barley.json');
+        assert.deepStrictEqual(barley.json.indexability, { indexable: true, reasons: [] });
         const sitemap = (await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text;
         assert.ok(sitemap.includes('/w/bakery/barley'));
         assert.ok(!sitemap.includes('/w/bakery/unsourced-grain'));

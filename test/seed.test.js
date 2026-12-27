@@ -46,12 +46,13 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
 
         const published = await h.svc.publishedPublic();
         assert.strictEqual(published.length, data.pages.length);
-        // Sourced, substantive AI-assisted imports are eligible without requiring a separate review.
+        // Sourced, substantive AI-assisted imports are published and readable, and stay out of search, sitemaps and feeds
+        // until an independent automatic check of their revision passes.
         for (const { page, decision } of published) {
             assert.strictEqual(page.state, 'published');
-            assert.strictEqual(decision.indexable, true, page.title);
-            assert.strictEqual(decision.listable, true, page.title);
-            assert.deepStrictEqual(decision.codes, [], page.title);
+            assert.strictEqual(decision.indexable, false, page.title);
+            assert.strictEqual(decision.listable, false, page.title);
+            assert.deepStrictEqual(decision.codes, ['ai_generated_unreviewed'], page.title);
             assert.strictEqual((await h.stores.revisions.get(page.id, page.published_revision)).meta.authorship.importedFrom.aiAssisted, true);
         }
         for (const p of data.pages) {
@@ -59,8 +60,8 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
             assert.strictEqual(r.status, 200, p.title);
             assert.ok(!r.text.includes('ov-redlink'), `${p.title}: no red links`);
             assert.ok(r.text.includes('summarised with AI assistance'), `${p.title}: authorship disclosed`);
-            assert.ok(r.text.includes('Not yet reviewed by a person'), `${p.title}: review state disclosed`);
-            assert.ok(r.text.includes('<meta name="robots" content="index, follow">'), `${p.title}: indexable`);
+            assert.ok(r.text.includes('Written with AI; automatic check pending'), `${p.title}: check state disclosed`);
+            assert.ok(r.text.includes('<meta name="robots" content="noindex, nofollow">'), `${p.title}: out of search until checked`);
         }
         // The home's shelf: the official space's pages under its root page, each a card with its first sentence, and the
         // space's own description and page count as the section's lede. No "Official spaces" list repeats it.
@@ -78,22 +79,27 @@ const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'seeds', 'ope
         assert.ok(!homePage.text.includes('>Community wikis<'), 'no community wikis: no empty section');
         assert.ok(homePage.text.includes('Start a wiki of your own'), 'the home says how to start one');
         assert.ok(shelf.includes('Start with OpenVibe'), 'the root page is the place to start');
-        assert.strictEqual(((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.match(/<loc>/g) || []).length, data.pages.length);
+        // Until checked: in no sitemap, feed or Search.
+        assert.strictEqual(((await H.req(h, 'GET', '/sitemaps/pages-1.xml')).text.match(/<loc>/g) || []).length, 0);
         const atomFeed = await H.req(h, 'GET', '/feed.atom');
         assert.strictEqual(atomFeed.status, 200);
-        assert.match(atomFeed.text, /<entry>/);
-        assert.ok((await H.req(h, 'GET', '/feed.json')).json.items.length > 0);
-        const idx = (await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted');
-        assert.strictEqual(idx.length, data.pages.length, 'eligible publications reach Search');
+        assert.doesNotMatch(atomFeed.text, /<entry>/);
+        assert.strictEqual((await H.req(h, 'GET', '/feed.json')).json.items.length, 0);
+        assert.strictEqual((await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.upserted').length, 0, 'unchecked AI text does not reach Search');
+        assert.strictEqual((await H.outbox(h)).filter((e) => e.event_type === 'wiki.index_document.deleted').length, data.pages.length);
         // The official space is not editable by an ordinary signed-in person, but is by staff.
         const person = { kind: 'user', subject: H.subject(), staff: false };
         const staff = { kind: 'user', subject: H.subject(), staff: true };
         await assert.rejects(async () => await h.svc.createPage(space.id, { title: 'Spam', body: 'x' }, person), (e) => e.status === 403);
         assert.ok((await h.svc.createPage(space.id, { title: 'Staff note', body: 'x' }, staff)).page);
-        // Its index document records the import even before an optional review.
+        // A person's approval is no automatic evidence: still out of Search. A passing automatic check indexes the
+        // page, and its index document records the import.
         const first1 = published[0].page;
-        const doc = idx.find((e) => e.subject.id === first1.id).payload;
         await h.svc.reviewRevision('openvibe', first1.slug, first1.published_revision, { decision: 'approved' }, staff);
+        assert.ok(!(await H.outbox(h)).some((e) => e.event_type === 'wiki.index_document.upserted' && e.subject.id === first1.id), 'a person\'s approval does not index AI text');
+        await h.svc.recordAiEditorReview(first1.id, first1.published_revision, { decision: 'approved', note: 'Independent check fixture',
+            automaticCheck: { policy: 'publication-check-1', writer_model: 'writer', reader_model: 'reader', checked_at: new Date().toISOString(), sources: [] } });
+        const doc = (await H.outbox(h)).find((e) => e.event_type === 'wiki.index_document.upserted' && e.subject.id === first1.id).payload;
         assert.strictEqual(doc.id, first1.id);
         assert.strictEqual(doc.authorship, 'imported');
         assert.strictEqual(doc.indexability.decision, 'index');

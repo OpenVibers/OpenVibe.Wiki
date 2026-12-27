@@ -165,11 +165,11 @@ const LONG = 'Kim Possible is a teenager who saves the world between classes, wi
         // The main page as a reader sees it.
         r = await H.req(h, 'GET', '/w/kim-possible/kim-possible');
         assert.strictEqual(r.status, 200);
-        assert.match(r.text, /written with AI assistance/i);
-        assert.match(r.text, /<meta name="robots" content="index, follow">/, 'eligible, cited AI-assisted pages can index');
-        assert.match(r.text, /Not yet reviewed by a person/);
+        assert.match(r.text, /<strong>Written with AI\.<\/strong>/);
+        assert.match(r.text, /<meta name="robots" content="noindex, nofollow">/, 'cited AI-assisted pages wait for the automatic check');
+        assert.match(r.text, /Written with AI; automatic check pending/);
         const article = await H.req(h, 'GET', '/w/kim-possible/kim-possible.json');
-        assert.deepStrictEqual(article.json.indexability, { indexable: true, reasons: [] });
+        assert.deepStrictEqual(article.json.indexability, { indexable: false, reasons: ['ai_generated_unreviewed'] });
         assert.strictEqual(article.json.authorship.reviewed, false);
         assert.match(r.text, new RegExp(`class="wk-ib-pic"[\\s\\S]*?<img src="https://openvibe.media/o/${MED(1)}"`), 'the lead picture in the infobox');
         assert.match(r.text, /Kim Possible on screen \(Picture: Jane Doe, CC BY-SA 4.0\)/, 'captioned with its credit');

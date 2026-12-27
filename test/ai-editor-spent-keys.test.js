@@ -32,7 +32,7 @@ const TICK = 10 * 60 * 1000;
             if (next === 'unreachable') throw new TypeError('fetch failed');
             kept.set(key, next === 'interrupted'
                 ? { id: `run_${kept.size}`, status: 'failed', error: { code: 'run.interrupted', detail: 'the service restarted while this run was in progress' } }
-                : { id: `run_${kept.size}`, status: 'succeeded', output: { decision: 'approved', problems: [], note: 'Every paragraph says what its sources say.' } });
+                : { id: `run_${kept.size}`, status: 'succeeded', output: H.automaticPass(JSON.parse(init.body).input) });
         }
         return json(201, { run: kept.get(key) });
     };
@@ -43,7 +43,7 @@ const TICK = 10 * 60 * 1000;
             pages: [{ title: 'Spent keys', body: H.LONG, citations: [{ url: 'https://github.com/OpenVibers/Fixture/blob/01234567/README.md', retrievedAt: '2026-12-24T00:00:00Z', quote: 'A fictional public README.' }] }],
         }, { log: H.quiet });
         const page = (await h.svc.aiEditorQueue({ limit: 100 })).find((x) => x.page.title === 'Spent keys').page;
-        const svc = { ...h.svc, aiEditorQueue: async () => (await h.svc.aiEditorQueue({ limit: 100 })).filter((x) => x.page.id === page.id) };
+        const svc = { ...h.svc, aiEditorQueue: async () => H.withWriter((await h.svc.aiEditorQueue({ limit: 100 })).filter((x) => x.page.id === page.id)) };
         const source = async () => ({ ok: true, text: async () => 'Fictional README text.' });
         const tick = () => createAiEditor({ svc, platform: h.platform, fetchImpl: source, log: H.quiet }).sweep({ limit: 1 });
         const tries = () => posts.map((k) => Number((/:r(\d+)$/.exec(k) || [0, '0'])[1]));

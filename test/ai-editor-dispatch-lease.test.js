@@ -13,6 +13,8 @@ const { seed, SYSTEM } = require('../server/wiki/seed');
 const { createAiEditor } = require('../server/wiki/ai-editor');
 
 const AI = 'http://ai.test';
+// The claim covers the independent check and one repair: fifteen minutes. A minute past it, the lease is gone.
+const LEASE_GONE = 16 * 60_000;
 
 (async () => {
     let clock = Date.parse('2026-12-15T12:00:00Z');
@@ -29,7 +31,7 @@ const AI = 'http://ai.test';
         if (String(url).startsWith(`${AI}/api/v1/runs`) && init.method === 'POST') {
             const body = JSON.parse(init.body);
             posts.push({ prose: body.input.paragraphs[0].text, key: init.headers['Idempotency-Key'] });
-            return onRun ? onRun() : json(201, { run: { id: 'run_1', status: 'succeeded', output: { decision: 'approved', problems: [] } } });
+            return onRun ? onRun() : json(201, { run: { id: 'run_1', status: 'succeeded', output: H.automaticPass(body.input) } });
         }
         throw new Error(`unexpected outbound fetch ${url}`);
     };
@@ -40,7 +42,7 @@ const AI = 'http://ai.test';
         const fixture = (slug, title, revision) => ({
             space: { slug, name: 'Lease fixtures' },
             pages: [{
-                title, body: `Revision ${revision}: ${H.LONG}`,
+                title, body: `Revision ${revision}: ${title}. ${H.LONG}`,   // distinct per page: an exact copy is held as a duplicate
                 citations: [{
                     url: 'https://github.com/OpenVibers/Fixture/blob/01234567/README.md',
                     retrievedAt: '2026-12-15T00:00:00Z', quote: 'A fictional public README for the isolated lease test.',
@@ -55,7 +57,7 @@ const AI = 'http://ai.test';
             unpublish: async (page) => { await h.svc.unpublish(page.id, SYSTEM); },
             'private page': async (page) => { await h.svc.setPageVisibility(page.id, { visibility: 'private' }, SYSTEM); },
             'private space': async (page, slug) => { await h.svc.updateSpace(slug, { visibility: 'private' }, SYSTEM); },
-            'lease expired': async () => { clock += 6 * 60_000; },
+            'lease expired': async () => { clock += LEASE_GONE; },
         };
         let k = 0;
         for (const [phase, change] of Object.entries(changes)) {
@@ -64,7 +66,7 @@ const AI = 'http://ai.test';
             const title = `Lease ${phase}`;
             await seed(h.svc, fixture(slug, title, 1), { log: H.quiet });
             const page = (await h.svc.aiEditorQueue({ limit: 100 })).find((x) => x.page.title === title).page;
-            const svc = { ...h.svc, aiEditorQueue: async () => (await h.svc.aiEditorQueue({ limit: 100 })).filter((x) => x.page.id === page.id) };
+            const svc = { ...h.svc, aiEditorQueue: async () => H.withWriter((await h.svc.aiEditorQueue({ limit: 100 })).filter((x) => x.page.id === page.id)) };
             const editor = createAiEditor({ svc, platform: h.platform, fetchImpl: source, log: H.quiet });
             posts.length = 0;
             let changed = false;
@@ -100,7 +102,7 @@ const AI = 'http://ai.test';
         const page = (await h.svc.aiEditorQueue({ limit: 100 })).find((x) => x.page.title === 'Lease late failure').page;
         const claim = await h.svc.claimAiEditorReview(page.id, 1, null, 'expired');
         assert.equal(claim.failures, 0);
-        clock += 6 * 60_000;
+        clock += LEASE_GONE;
         const lapsed = await h.svc.deferAiEditorReview(page.id, 1, 'expired', 1, 60 * 60_000);
         let row = await retryRow(page.id, 1);
         assert.deepEqual([row.failures, row.claim_id], [0, 'expired'], 'a lapsed lease counts no attempt');
@@ -108,9 +110,9 @@ const AI = 'http://ai.test';
         assert.equal(lapsed, false, 'and says it deferred nothing');
 
         // Through the sweep: the run fails for the page after the lease lapsed; the attempt is not counted.
-        const svc = { ...h.svc, aiEditorQueue: async () => (await h.svc.aiEditorQueue({ limit: 100 })).filter((x) => x.page.id === page.id) };
+        const svc = { ...h.svc, aiEditorQueue: async () => H.withWriter((await h.svc.aiEditorQueue({ limit: 100 })).filter((x) => x.page.id === page.id)) };
         posts.length = 0;
-        onRun = () => { clock += 6 * 60_000; return json(422, { code: 'output.invalid', detail: 'stub invalid output' }); };
+        onRun = () => { clock += LEASE_GONE; return json(422, { code: 'output.invalid', detail: 'stub invalid output' }); };
         assert.equal(await createAiEditor({ svc, platform: h.platform, fetchImpl: source, log: H.quiet }).sweep({ limit: 1 }), 0);
         onRun = null;
         assert.equal(posts.length, 1);

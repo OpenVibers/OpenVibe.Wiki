@@ -80,7 +80,10 @@ function disclosureFor(rec, kinds = { person: null, ai_editor: null }) {
     if (!d) return null;
     if (rec.mode === 'ai' || aiAssistedImport(rec)) {
         const label = reviewKind.aiEditorLabel(kinds.ai_editor);
-        return { ...d, short: 'Written with AI', long: label || 'Written with AI. Automatic checks pending; kept out of search.', reviewed: Boolean(label) };
+        // Where the text came from stays disclosed ("Imported from …, summarised with AI assistance"); the library's
+        // review clause gives way to the automatic check's state. The short label already says "Written with AI".
+        const origin = d.long.replace(/,\s*(?:not yet )?reviewed by a person\.?\s*$/, '').replace(/\.\s*$/, '');
+        return { ...d, short: 'Written with AI', long: `${origin}. ${label ? `${label}.` : 'Automatic checks pending; kept out of search.'}`, reviewed: Boolean(label) };
     }
     const labels = reviewKind.labelsFor(kinds);
     const imported = aiAssistedImport(rec);
@@ -1355,8 +1358,11 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 if (retry && Number(retry.not_before) > now()) continue;
                 const rec = x.rev.meta && x.rev.meta.authorship;
                 if (!rec || !(rec.mode === 'ai' || aiAssistedImport(rec) || rec.stubProvider)) continue;
-                // An AI editor's rejection is looked at again after REVIEW_AGAIN_MS (better sources, a better model);
-                // its approval stands.
+                // A person's "needs changes" stands: no automatic check may index that revision. A person's approval is
+                // no automatic evidence, so such a revision is still checked. An automatic approval stands; a held
+                // revision waits for its expiry.
+                const person = x.reviews.person;
+                if (person && person.decision === 'rejected') continue;
                 const ai = x.reviews.ai_editor;
                 if (reviewKind.isAiEditorReview(ai)) continue;
                 if (retry?.expires_at && Number(retry.expires_at) > now()) continue;
@@ -1407,7 +1413,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
             if (decision !== 'approved' && decision !== 'rejected') fail(422, 'review.invalid_decision', 'decision is approved or rejected');
             const n = Number(revision);
             // A "could not finish" verdict keeps its try count: OpenVibe.AI keeps a run's key for AI_RUN_RETENTION_DAYS
-            // (30) and answers it with the same failed run, so the re-look three days later goes on with new keys.
+            // (30) and answers it with the same failed run, so a later look at that revision goes on with new keys.
             const tries = Math.max(0, Math.trunc(Number(failures)) || 0);
             const actor = { kind: 'service', service: 'svc:wiki.ai-editor', subject: null };
             return await tx(async () => {
@@ -1415,6 +1421,10 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 if (!page) return null;
                 if (claimId && !await db.prepare(`UPDATE wiki_ai_editor_retries SET failures = ?, not_before = 0, claim_id = 'done:' || claim_id
                     WHERE page_id = ? AND revision = ? AND claim_id = ? AND not_before > ? RETURNING page_id`).get(tries, pageId, n, claimId, now())) return null;
+                // A person said "needs changes" while the run was open: theirs stands (the index gate reads the latest
+                // review), and no automatic verdict or expiry is added over it. Same rule as reviewRevision over HTTP.
+                const person = (await reviews.latestByKind(page.id, n)).person;
+                if (person && person.decision === 'rejected') return null;
                 if (terminal) await db.prepare(`INSERT INTO wiki_ai_editor_retries (page_id, revision, claim_id, not_before, expires_at)
                     VALUES (?, ?, 'terminal', 0, ?) ON CONFLICT (page_id, revision) DO UPDATE
                     SET expires_at = COALESCE(wiki_ai_editor_retries.expires_at, excluded.expires_at)`).run(pageId, n, now() + 30 * 86400000);

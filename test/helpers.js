@@ -87,4 +87,18 @@ async function outbox(h) {
 
 const LONG = 'This page has enough words to pass the thin content rule of the indexability gate, which the tests set to twenty words so that a short paragraph is enough for a published page to be indexable.';
 
-module.exports = { boot, req, userToken, serviceToken, subject, cookieFor, outbox, publicKey, privateKey, ISSUER, quiet, LONG };
+// Automatic-check fixtures. A queued revision whose writer model is known (a seed or import records none, so the editor
+// would first remake it with known provenance), and a reader's passing answer carrying the evidence the editor requires:
+// policy publication-check-1, the recorded writer, a different reader, one receipt per cited source.
+const WRITER = 'writer-one';
+const withWriter = (items, model = WRITER) => items.map((x) => ({ ...x, rev: { ...x.rev, meta: { ...x.rev.meta,
+    authorship: { ...(x.rev.meta && x.rev.meta.authorship), workflow: { id: 'wiki.fixture', model } } } } }));
+const automaticPass = (input, note = 'Every paragraph says what its sources say.') => ({
+    decision: 'approved', problems: [], gaps: [], note,
+    automatic_check: {
+        policy: 'publication-check-1', checked_at: '2026-12-24T12:00:00.000Z', writer_model: input.writer_model, reader_model: 'reader-two',
+        sources: (input.sources || []).map((s) => ({ url: s.url, retrieved_at: '2026-12-24T12:00:00.000Z', sha256: 'a'.repeat(64) })),
+    },
+});
+
+module.exports = { boot, req, userToken, serviceToken, subject, cookieFor, outbox, publicKey, privateKey, ISSUER, quiet, LONG, WRITER, withWriter, automaticPass };

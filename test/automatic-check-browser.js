@@ -20,6 +20,12 @@ module.exports = async function checkedPageInChrome(url, site) {
             assert.doesNotMatch(result.text, /Reviewed by a person/);
             assert.ok(result.scroll <= width + 1, `${site} ${width} ${mode} overflows to ${result.scroll}`);
             assert.equal(result.scheme, mode);
+            if (width === 390) {
+                // A reader's larger text (125%) or a wider system font must wrap the label, not widen the page.
+                const big = await p.evaluate(`document.documentElement.style.fontSize='125%'; new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(document.documentElement.scrollWidth))))`);
+                assert.ok(big <= width + 1, `${site} ${width} ${mode} at 125% text overflows to ${big}`);
+                await p.evaluate(`document.documentElement.style.fontSize=''`);
+            }
             assert.ok(result.links.some((url) => url.startsWith('https://')), 'source links remain available');
             fs.writeFileSync(path.join(shots, `${site}-checked-${width}-${mode}.png`), Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
             await p.close();
