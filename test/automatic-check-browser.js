@@ -28,6 +28,9 @@ module.exports = async function checkedPageInChrome(url, site) {
             }
             assert.ok(result.links.some((url) => url.startsWith('https://')), 'source links remain available');
             fs.writeFileSync(path.join(shots, `${site}-checked-${width}-${mode}.png`), Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+            const label = await p.evaluate(`document.querySelector('.wk-review--ai').scrollIntoView({block:'center'}); new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const b=document.querySelector('.wk-review--ai').getBoundingClientRect();r({left:b.left,right:b.right,top:b.top,bottom:b.bottom})})))`);
+            assert.ok(label.left >= 0 && label.right <= width + 1 && label.top >= 0 && label.bottom <= 1000, 'automatic disclosure is fully visible');
+            fs.writeFileSync(path.join(shots, `${site}-checked-disclosure-${width}-${mode}.png`), Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
             await p.close();
         }
         console.log(`${site}: checked page in real Chrome at 390/1280, dark/light, with label, sources and no overflow`);

@@ -8,6 +8,8 @@ A failed check permits one repair with known writer provenance, then an independ
 
 Checks and repairs update the search index only. They preserve the original publication time and emit no publication event or notification. A private draft remains private until its owner chooses to publish it.
 
+An interrupted repair whose AI run is known to have ended retries under a fresh key. An unanswered request keeps its key because the run may still exist. The repair records the run ID returned by the AI client. An explicit staff rejection also holds against a repair or check that finishes later; automatic quality checks do not replace that decision.
+
 ## Rollout
 
 Deploy OpenVibe.AI's automatic source checks and repair workflows first, with a working reader model different from the writer. Then deploy this service and its migrations with its existing worker enabled. Its oldest-first sweep includes historical content; there is no new-content cutoff. Do not claim the production backlog drained until live checks and stored evidence have been inspected. No library version bump is required.

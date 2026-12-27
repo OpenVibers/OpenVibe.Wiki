@@ -1390,8 +1390,13 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
         },
 
         async aiEditorReviewIsCurrent(pageId, revision, claimId) {
-            return Boolean(claimId ? await q.aiEditorLiveClaim.get(pageId, revision, claimId, now())
+            const current = Boolean(claimId ? await q.aiEditorLiveClaim.get(pageId, revision, claimId, now())
                 : await q.aiEditorPublicRevision.get(pageId, revision));
+            if (!current) return false;
+            // A staff hold can arrive while a repair is running. Check again before dispatch and under the
+            // revision lock before repair/expiry writes, so a late result cannot replace the held revision.
+            const person = (await reviews.latestByKind(pageId, Number(revision))).person;
+            return !person || person.decision !== 'rejected';
         },
 
         // Only the live lease moves the retry state: an expired worker's late failure is no attempt, and a replacement
@@ -1447,7 +1452,7 @@ function createWikiService({ db, stores, outbox, config, community = null, vip =
                 const paragraphs = result.output?.paragraphs || [];
                 if (!paragraphs.length || result.output.gaps?.length) return false;
                 const b = await before(page);
-                const rec = authorship.record({ mode: 'ai', workflow: { id: 'publishing.repair_cited', runId: result.id, model: result.provenance.model } });
+                const rec = authorship.record({ mode: 'ai', workflow: { id: 'publishing.repair_cited', runId: result.runId || result.id, model: result.provenance.model } });
                 const fields = { ...x.rev.fields, summary: result.output.summary || null, infobox: [] };
                 const { revision } = await revisions.create({ entityId: page.id, expectedRevision: n,
                     content: checkBody(paragraphs.map((p) => p.text).join('\n\n')), fields, meta: { authorship: rec },

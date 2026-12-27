@@ -62,7 +62,7 @@ function createAiEditor({ svc, platform, log = console, fetchImpl = globalThis.f
             if (!x.repairs && sources.length) {
                 try {
                     const r = await ai.run('publishing.repair_cited', { title: input.title, paragraphs: input.paragraphs, sources, reason },
-                        { idempotencyKey: `wiki.auto-repair:${x.page.id}:${n}`, totalMs: 180000, beforeSend: current });
+                        { idempotencyKey: `wiki.auto-repair:${x.page.id}:${n}${tries ? `:r${tries}` : ''}`, totalMs: 180000, beforeSend: current });
                     if (await svc.repairAiEditorPage(x, r, claimId)) return 'repaired';
                 } catch (err) {
                     if (!/^(policy|publication|input|output)\./.test(err.code || '')) throw err;
