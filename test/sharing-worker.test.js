@@ -30,7 +30,7 @@ async function until(fn, label, ms = 5000) {
     const people = new Map();
     const outbound = [];
     const notifications = new Map();   // key -> { body, count }
-    let mode = 'ok';                     // ok | down (503 before storing) | lost (stored, response 503)
+    let mode = 'ok';                     // ok | down (503 before storing) | lost (stored once, response 503, then down)
 
     const fetchImpl = async (url, opts = {}) => {
         const u = new URL(String(url));
@@ -55,7 +55,9 @@ async function until(fn, label, ms = 5000) {
             if (mode === 'down') return json(503, { ok: false, error: 'Network is busy' });
             const prev = notifications.get(body.key);
             notifications.set(body.key, { body, count: (prev ? prev.count : 0) + 1 });
-            if (mode === 'lost') return json(503, { ok: false, error: 'response lost after write' });
+            // One lost response, then Network is down until the restart: the 25 ms worker cannot store again in
+            // the window before h.stop() clears its timer, so the counts below do not depend on timing.
+            if (mode === 'lost') { mode = 'down'; return json(503, { ok: false, error: 'response lost after write' }); }
             return json(prev ? 200 : 201, { ok: true, created: !prev });
         }
         throw new Error(`unexpected outbound fetch ${url}`);
