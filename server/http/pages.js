@@ -48,7 +48,10 @@ const importer = require('../wiki/import');
 const { createFrameGroups } = require('./frame-groups');
 const { createTermsClient } = require('../wiki/terms');
 const sharedSeo = require('openvibe-shared/seo');
-const related = require('openvibe-shared/related');
+
+// A Community thread page answers only at an unguessable id (OpenVibe.Community comments/routes.js: GET /c/:accessId,
+// cth_… or a paste's thr_…); a numeric row id there is 404, so no link is printed for one.
+const COMMUNITY_THREAD_ID_RE = /^(?:cth_[A-Za-z0-9_-]{22}|thr_[0-9A-HJKMNP-TV-Z]{26})$/;
 
 // What the home says in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = AI_SUMMARY;
@@ -525,16 +528,17 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         ].filter(Boolean) : null;
         const shareMedia = v.attachments.find((a) => a.mediaId && !a.brokenReason);
         if (open && v.isPublishedRevision && pageViews && typeof pageViews.noteBotView === 'function') pageViews.noteBotView(req, page);
-        // What else OpenVibe has on the page's subject (openvibe-shared/related): rows the public Search Fabric answers,
-        // printed in the HTML so a crawler reads them too (the place the browser piece filled after load until now). It
-        // never waits long, never throws, and prints nothing when there is nothing. platform.relatedFetch is a test's
-        // stand-in for the network.
-        const elsewhere = open && v.isPublishedRevision ? related.render({
-            items: await related.search(v.revision.fields.title, { site: 'openvibe.wiki', here: url, limit: 6, ...(platform.relatedFetch ? { fetch: platform.relatedFetch } : {}) }),
-            q: v.revision.fields.title, site: 'openvibe.wiki', css: ovServe.url('ov-related.css'),
-        }) : '';
-        // The page's discussion is a thread on OpenVibe.Community: link to it there, beside the comments shown here.
-        const threadUrl = discussion && discussion.state === 'ok' && discussion.threadId ? `${config.communityUrl}/c/${encodeURIComponent(discussion.threadId)}` : null;
+        // What else OpenVibe has on the page's subject (server/integrations/related.js): rows the public Search Fabric
+        // answers for the title, printed in the HTML so a crawler reads them too. Kept by title, so an answer waits for
+        // the Search Fabric at most briefly, once per title; without them the view keeps the place the browser fills.
+        // Only a published page everyone may read: a private title never goes to a search.
+        const relatedRows = open && v.isPublishedRevision && platform.related ? await platform.related.rows(v.revision.fields.title) : null;
+        const elsewhere = relatedRows ? platform.related.render(relatedRows, { title: v.revision.fields.title, css: ovServe.url('ov-related.css') }) : '';
+        // The page's discussion is a thread on OpenVibe.Community: link to its own page there, beside the comments shown
+        // here, by the id Community opens it at (never a hidden thread, never a numeric id Community answers 404 for).
+        const thread = discussion && discussion.state === 'ok' && discussion.thread && discussion.thread.visibility !== 'hidden' ? discussion.thread : null;
+        const threadAccessId = thread ? [thread.id, thread.access_id, discussion.threadId].map((x) => String(x == null ? '' : x)).find((x) => COMMUNITY_THREAD_ID_RE.test(x)) : null;
+        const threadUrl = threadAccessId ? `${config.communityUrl}/c/${threadAccessId}` : null;
         send(req, res, 200, views.articlePage(v, { html: articleHtml, discussion, actor: req.actor, mediaUrl: (id) => platform.media.publicUrl(id), resolve: (title) => infoboxLinks.get(title) || { href: null, exists: false }, flash: req.query.saved ? 'Saved.' : null, shareUrl: url, shareText: description, shareImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : null, pageViews: pv, threadUrl, elsewhere }), {
             decision, title: v.revision.fields.title, description, ogType: 'article', jsonLd, path: svc.pagePath(space, page), cache: publicCache, styles: ['kit.css'], blocksCss: true, viewOpen: pv ? viewKey(page) : null, viewReal: !!(pv && pv.real),
             ogImage: shareMedia ? platform.media.publicUrl(shareMedia.mediaId) : `${config.baseUrl}/og/${encodeURIComponent(space.slug)}/${encodeURIComponent(page.slug)}.svg`, imageAlt: shareMedia ? (shareMedia.alt || shareMedia.title || v.revision.fields.title) : null,

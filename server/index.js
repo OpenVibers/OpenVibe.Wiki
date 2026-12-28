@@ -48,7 +48,7 @@ function createLifecycle({ server, db, valkey = null, platform, timers = [], tel
     });
 }
 
-async function start({ config, db: givenDb = null, now = () => Date.now(), fetchImpl = globalThis.fetch, tokens = null, imageFetch = null, publicKey = null, log = console, telemetrySink = null, listen = true, workers = listen, rateLimits = true, limitsNow = null, indexnow: givenIndexNow = null, signals = false, exit = () => {}, accountSend: givenSend = null } = {}) {
+async function start({ config, db: givenDb = null, now = () => Date.now(), fetchImpl = globalThis.fetch, relatedFetch = null, tokens = null, imageFetch = null, publicKey = null, log = console, telemetrySink = null, listen = true, workers = listen, rateLimits = true, limitsNow = null, indexnow: givenIndexNow = null, signals = false, exit = () => {}, accountSend: givenSend = null } = {}) {
     config = config || load();
     // PostgreSQL (ADR-035): migrate on the owner's direct connection, then serve on the pooled runtime role.
     // Tests hand in a migrated database of their own (test/db-helper.js).
@@ -72,7 +72,7 @@ async function start({ config, db: givenDb = null, now = () => Date.now(), fetch
     }
     // Valkey (ADR-035): shared, never-authoritative state (per-actor limit counters). Optional.
     const valkey = config.valkey.url ? require('openvibe-sdk/valkey').createValkey({ url: config.valkey.url, prefix: config.valkey.prefix, log }) : null;
-    const platform = createPlatform({ config, db, fetchImpl, tokens, now, log });
+    const platform = createPlatform({ config, db, fetchImpl, relatedFetch, tokens, now, log });
     // Sharing (openvibe-sdk/share): the shares row next to each page, members, transfers and the one access check.
     const sharing = createSharing({ db, config, outbox: platform.outbox, now, fetchImpl, log });
     const svc = createWikiService({ db, stores, outbox: platform.outbox, config, community: platform.community, vip: platform.vip, now, log, indexnow, sharing });
