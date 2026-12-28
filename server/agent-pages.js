@@ -1,12 +1,13 @@
 'use strict';
 // The Markdown twins of OpenVibe.Wiki's public pages (openvibe-shared/agent-layer): the home, a wiki's
-// page tree (/s/:space) and its articles (/w/:space/:slug).
+// page tree (/s/:space), its articles (/w/:space/:slug) and the three pages below the home that stand on their
+// own: /vibe, /glossary and /updates.
 //
 // A twin is the page's own render: the page router answers the request in-process, signed out, so a twin
 // cannot drift from the page a browser gets and never carries a signed-in person's view. A wiki or a page
 // that is not public (a members-only space, an unpublished article, a missing page) answers 404 and has
 // no twin.
-const TWIN_PATH_RE = /^\/(?:s\/[^/]+|w\/[^/]+\/[^/]+)?$/;
+const TWIN_PATH_RE = /^\/(?:s\/[^/]+|w\/[^/]+\/[^/]+|vibe|glossary|updates)?$/;
 
 /** A request as an anonymous browser makes it: no session, no cookies. */
 function anonymousRequest(path, query, host) {
