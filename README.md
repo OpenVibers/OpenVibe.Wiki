@@ -452,7 +452,7 @@ implemented service. Still open: a person's review of the 42 seed pages (until t
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.515.0
+- openvibe-contracts: v0.516.0
 - openvibe-sdk: v0.262.0
 - openvibe-shared: v4.556.0
 - openvibe-publishing: v1.18.0
