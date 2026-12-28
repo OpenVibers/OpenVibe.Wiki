@@ -15,6 +15,7 @@ const { createServiceTokenClient } = require('openvibe-sdk/auth');
 const { createEventsClient, createPgOutbox } = require('openvibe-sdk/events');
 const { createDiscussionClient } = require('openvibe-publishing/discussion');
 const crypto = require('crypto');
+const { createRelated } = require('./related');
 
 class IntegrationError extends Error {
     constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -23,7 +24,7 @@ class IntegrationError extends Error {
 const SUBJECT_RE = /^(usr|gst)_[0-9A-HJKMNP-TV-Z]{26}$/;
 const MEDIA_VISIBILITIES = ['public', 'unlisted', 'private'];
 
-function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = null, now = () => Date.now(), log = console } = {}) {
+function createPlatform({ config, db, fetchImpl = globalThis.fetch, relatedFetch = null, tokens = null, now = () => Date.now(), log = console } = {}) {
     const tokenClient = tokens || (config.oauth.clientSecret
         ? createServiceTokenClient({ network: config.networkInternalUrl || config.networkUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, fetch: fetchImpl })
         : null);
@@ -309,11 +310,15 @@ function createPlatform({ config, db, fetchImpl = globalThis.fetch, tokens = nul
         },
     };
 
+    // ── Related: what the public Search Fabric has on an article's title (openvibe-shared/related, kept by title) ──
+    // relatedFetch: the tests' stand-in for the public Search Fabric (null: the process's own fetch).
+    const related = createRelated({ fetchImpl: relatedFetch, now });
+
     // ── VIP: VIP spaces and pages (WS-K task 8) ──
     const vip = require('./vip').createVip({ config, tokenClient, fetchImpl, now, log });
 
     return {
-        tokenClient, sdk, events, outbox, community, sources, media, pics, ai, vip,
+        tokenClient, sdk, events, outbox, community, sources, media, pics, ai, vip, related,
         eventsConfigured: !!(tokenClient && config.eventsUrl),
     };
 }

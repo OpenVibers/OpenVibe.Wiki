@@ -30,17 +30,21 @@ function serviceToken({ client = 'ai', cap = [], aud = 'openvibe.wiki', exp = 30
     return serviceAuth.signServiceToken({ iss: ISSUER, sub: sub || `svc:${client}`, actor_type: actorType, aud: [aud], cap, ns: [], iat: now, exp: now + exp, jti: `tok_${crypto.randomBytes(8).toString('hex')}`, ...app, ...extra }, privateKey);
 }
 
+// The public Search Fabric an article asks for its title's relatives (server/integrations/related.js): answers nothing,
+// so no test reaches openvibe.network. A test that wants rows passes its own relatedFetch.
+const noRelated = async () => ({ ok: true, status: 200, json: async () => ({ results: [] }) });
+
 const quiet = process.env.WIKI_TEST_LOG ? console : { log() {}, warn() {}, error() {} };
 
 /**
  * A running Wiki. opts.env overrides env vars; opts.fetch is the stub for outbound calls
- * (Community, Sources, Media, Events, Network token endpoint).
+ * (Community, Sources, Media, Events, Network token endpoint); opts.relatedFetch the public Search Fabric's.
  */
 /**
  * A running Wiki on a database of its own (PGlite by default; WIKI_TEST_STORE=pg: the PostgreSQL + PgBouncer
  * containers). opts.db: boot on an existing handle (a restart keeps the data); h.stop() closes what boot opened.
  */
-async function boot({ env = {}, fetch: fetchImpl, db: givenDb = null, now, workers = false, tokens, rateLimits = false, limitsNow = null, log = quiet, indexnow = undefined, accountSend = null, telemetrySink = null, imageFetch = null } = {}) {
+async function boot({ env = {}, fetch: fetchImpl, db: givenDb = null, now, workers = false, tokens, rateLimits = false, limitsNow = null, log = quiet, indexnow = undefined, accountSend = null, telemetrySink = null, imageFetch = null, relatedFetch = noRelated } = {}) {
     const owned = givenDb ? null : await testDb();
     const db = givenDb || owned.db;
     const config = load({
@@ -52,7 +56,7 @@ async function boot({ env = {}, fetch: fetchImpl, db: givenDb = null, now, worke
         config, db, publicKey, log, listen: true, workers, rateLimits, now, limitsNow,
         fetchImpl: fetchImpl || (async (url) => { throw new Error(`unexpected outbound fetch ${url}`); }),
         tokens: tokens || { getToken: async () => 'stub-token', authHeaders: async () => ({ Authorization: 'Bearer stub-token' }), invalidate() {} },
-        indexnow, accountSend, telemetrySink, imageFetch,
+        indexnow, accountSend, telemetrySink, imageFetch, relatedFetch,
     });
     const base = `http://127.0.0.1:${h.server.address().port}`;
     const stop = async ({ keepDb = false } = {}) => { await h.stop(); if (owned && !keepDb) await owned.close(); };
@@ -87,4 +91,4 @@ async function outbox(h) {
 
 const LONG = 'This page has enough words to pass the thin content rule of the indexability gate, which the tests set to twenty words so that a short paragraph is enough for a published page to be indexable.';
 
-module.exports = { boot, req, userToken, serviceToken, subject, cookieFor, outbox, publicKey, privateKey, ISSUER, quiet, LONG };
+module.exports = { boot, req, userToken, serviceToken, subject, cookieFor, outbox, publicKey, privateKey, ISSUER, quiet, LONG, noRelated };

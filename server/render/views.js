@@ -497,7 +497,7 @@ function mediaHtml(attachments, urlFor, shown = new Set()) {
     return html`<section class="wk-media"><h2>Media</h2>${attachments.map((a) => raw(figureHtml(a, { urlFor, unavailableText: UNAVAILABLE[a.brokenReason] || UNAVAILABLE.not_found })))}</section>`;
 }
 
-function discussionHtml(d, { space, page, actor }) {
+function discussionHtml(d, { space, page, actor, threadUrl = null }) {
     const head = html`<h2>Discussion</h2>`;
     if (!d || d.state === 'not_public') return html`<section class="wk-discussion">${head}<p class="wk-muted">Discussion is only open on public, published pages.</p></section>`;
     if (d.state === 'unavailable') return html`<section class="wk-discussion">${head}<p class="wk-notice wk-warn">The discussion (held by OpenVibe.Community) could not be loaded right now${d.reason ? html`: ${d.reason}` : ''}.</p></section>`;
@@ -507,7 +507,7 @@ function discussionHtml(d, { space, page, actor }) {
         : html`<p><a href="/auth/login?next=${e(wpath(space, page))}">Sign in</a> to comment.</p>`;
     return html`<section class="wk-discussion" id="discussion">${head}
 ${comments.length ? html`<ul class="wk-comments">${comments.map((c) => html`<li><strong>${c.display_name || 'Someone'}</strong> <span class="wk-muted">${t(c.created_at)}${c.origin === 'ai' ? ' · AI' : ''}</span><p>${c.message}</p></li>`)}</ul>` : raw(kit.empty({ icon: 'chat', title: 'No comments yet', text: 'Start the discussion about this page.', action: actor && actor.subject ? { href: '#wk-comment', label: 'Write the first comment', icon: 'plus' } : { href: `/auth/login?next=${e(wpath(space, page))}`, label: 'Sign in to comment', icon: 'user' } }))}
-${form}</section>`;
+${form}${threadUrl ? html`<p class="wk-muted"><a href="${threadUrl}" rel="noopener">This discussion on OpenVibe.Community</a></p>` : ''}</section>`;
 }
 
 /**
@@ -544,9 +544,12 @@ function pageFacts(v, base) {
  * asks the Search Fabric for the page's title on the other OpenVibe sites. Only on a published page everyone may read: a
  * private page's title never goes to a search.
  */
-function relatedPlace(space, page) {
+function relatedPlace(space, page, drawn = '') {
     const open = page && page.state === 'published' && space && (space.visibility || 'public') === 'public' && (page.visibility || 'public') === 'public';
-    return open && page.title ? html`<section class="wk-related" data-ov-related data-q="${page.title}" data-site="openvibe.wiki" data-limit="6"></section>` : '';
+    if (!open || !page.title) return '';
+    // The rows the server drew (openvibe-shared/related, marked data-ov-ssr) when it has them, so a crawler reads them
+    // too; otherwise the place the browser piece fills after the page loads.
+    return drawn ? raw(drawn) : html`<section class="wk-related" data-ov-related data-q="${page.title}" data-site="openvibe.wiki" data-limit="6"></section>`;
 }
 
 function pageCrumbTitle(space, page, title = page.title) {
@@ -566,7 +569,7 @@ function reviewBadge(v) {
     return badges.length ? html`<p class="wk-review-footer"><span class="wk-review-labels">${badges.map((b, i) => html`${i ? ' ' : ''}${b}`)}</span></p>` : '';
 }
 
-function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null, pageViews = null }) {
+function articlePage(v, { html: contentHtml, discussion, actor, mediaUrl, resolve, flash, shareUrl = '', shareText = '', shareImage = null, pageViews = null, threadUrl = null, elsewhere = '' }) {
     const { space, page, revision: rev } = v;
     const title = rev.fields.title || page.title;
     const base = wpath(space, page);
@@ -607,7 +610,7 @@ ${v.disclosure ? html`<p class="wk-ai wk-ai-footer" role="note"><strong>${v.disc
 ${reviewBadge(v)}
 ${actor && actor.subject ? html`<form method="post" action="${base}/watch" class="wk-inline"><input type="hidden" name="on" value="${v.watching ? '0' : '1'}"><button type="submit">${v.watching ? 'Stop watching' : 'Watch this page'}</button></form>` : ''}</footer>
 </article>
-${raw(discussionHtml(discussion, { space, page, actor }))}${relatedPlace(space, page)}`;
+${raw(discussionHtml(discussion, { space, page, actor, threadUrl }))}${relatedPlace(space, page, elsewhere)}`;
 }
 
 /**
@@ -881,7 +884,7 @@ const GLOSSARY_KINDS = [
 ];
 
 /** The network glossary (plan-link-graph piece 7): every registry term, grouped by kind. */
-function glossaryPage({ terms = [], version = '' } = {}) {
+function glossaryPage({ terms = [], version = '', breadcrumbs = [] } = {}) {
     const byKind = new Map();
     for (const term of terms) {
         if (!byKind.has(term.kind)) byKind.set(term.kind, []);
@@ -891,9 +894,9 @@ function glossaryPage({ terms = [], version = '' } = {}) {
     const ordered = [...GLOSSARY_KINDS.filter(([k]) => byKind.has(k)).map(([k, label]) => [k, label]),
         ...[...byKind.keys()].filter((k) => !GLOSSARY_KINDS.some(([g]) => g === k)).sort().map((k) => [k, k])];
     if (!ordered.length) {
-        return raw(html`<h1>Glossary</h1><p>Nothing is in the network glossary yet. When the term registry has entries, they will be listed here.</p>`);
+        return raw(html`${crumbs(breadcrumbs)}<h1>Glossary</h1><p>Nothing is in the network glossary yet. When the term registry has entries, they will be listed here.</p>`);
     }
-    return raw(html`<h1>Glossary</h1>
+    return raw(html`${crumbs(breadcrumbs)}<h1>Glossary</h1>
 <p class="muted">${terms.length} term${terms.length === 1 ? '' : 's'} OpenVibe links to, from the network registry${version ? html` (version ${version})` : ''}. Each one links to the best page for it: a site, a docs section, a tool or a wiki article.</p>
 <nav aria-label="Glossary sections"><ul>${ordered.map(([k, label]) => html`<li><a href="#glossary-${k}">${label} (${byKind.get(k).length})</a></li>`)}</ul></nav>
 ${ordered.map(([k, label]) => html`<section><h2 id="glossary-${k}">${label}</h2><dl>${byKind.get(k).map((term) => html`<dt><a href="${term.url}">${term.label}</a></dt>${term.summary ? html`<dd>${term.summary}${term.site ? html` <span class="muted">(${term.site})</span>` : ''}</dd>` : (term.site ? html`<dd class="muted">${term.site}</dd>` : '')}${term.aliases.length ? html`<dd class="muted">Also called: ${term.aliases.join(', ')}</dd>` : ''}`)}</dl></section>`)}
