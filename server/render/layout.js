@@ -68,10 +68,11 @@ let RELEASE = 'dev';
 function setRelease(id) { if (id) RELEASE = String(id); }
 
 // openvibe-shared's fold (docs/fold.md): on a fresh visit, the blocks of the page's root (data-ov-fold) far below the first
-// screen are drawn when the reader gets near them; the HTML stays whole. Last in <head>, after every stylesheet, so the
-// first screen it opens before the first paint is measured as it will be drawn. A Boost swap back to a folded page opens
-// all of it: the part watches only the blocks it was loaded with.
-const FOLD_HEAD = `<script src="${serve.url('ov-fold-first.js')}"></script>\n<script>document.addEventListener('ov:boost:load',function(){if(window.OVFold)OVFold.openAll()})</script>\n`;
+// screen are drawn when the reader gets near them; the HTML stays whole. Its head line, ov-fold-first.js, is printed by
+// openvibe-shared/shell on every page (4.583.0: the footer is a block of its own) after every stylesheet, so the first
+// screen it opens before the first paint is measured as it will be drawn; printing it here too loaded it twice. The home
+// adds only this: a Boost swap back to it opens all of it, as the part watches only the blocks it was loaded with.
+const FOLD_HEAD = `<script>document.addEventListener('ov:boost:load',function(){if(window.OVFold)OVFold.openAll()})</script>\n`;
 
 function navConfig(o, config) {
     return {
