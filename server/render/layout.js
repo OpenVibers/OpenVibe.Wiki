@@ -69,9 +69,19 @@ function setRelease(id) { if (id) RELEASE = String(id); }
 
 // openvibe-shared's fold (docs/fold.md): on a fresh visit, the blocks of the page's root (data-ov-fold) far below the first
 // screen are drawn when the reader gets near them; the HTML stays whole. Last in <head>, after every stylesheet, so the
-// first screen it opens before the first paint is measured as it will be drawn. A Boost swap back to a folded page opens
-// all of it: the part watches only the blocks it was loaded with.
-const FOLD_HEAD = `<script src="${serve.url('ov-fold-first.js')}"></script>\n<script>document.addEventListener('ov:boost:load',function(){if(window.OVFold)OVFold.openAll()})</script>\n`;
+// first screen it opens before the first paint is measured as it will be drawn.
+// Boost (openvibe-shared/boost.js) swaps a page in place only when it names the same external scripts as the page shown,
+// so every other page names ov-fold-first.js too (deferred: on a page with no fold root it ends the fold once the page
+// is read, and blocks nothing), and ov-fold.js, which ov-fold-first.js adds by itself when the page folds, leaves the
+// document as soon as it is added (an added script runs whether it stays or not). Without either, every move to or from
+// the home was a full load. A Boost swap back to a folded page opens all of it: the part watches only the blocks it was
+// loaded with.
+const FOLD_FIRST = serve.url('ov-fold-first.js');
+const FOLD_HEAD = `<script src="${FOLD_FIRST}"></script>\n<script>(function(){var o=new MutationObserver(function(ms){`
+    + "ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeName==='SCRIPT'&&/\\/ov-fold\\.js(\\?|$)/.test(n.getAttribute('src')||'')){n.remove();o.disconnect()}})})});"
+    + "o.observe(document.head,{childList:true});addEventListener('load',function(){o.disconnect()});"
+    + "document.addEventListener('ov:boost:load',function(){if(window.OVFold)OVFold.openAll()})})()</script>\n";
+const FOLD_ELSEWHERE = `<script src="${FOLD_FIRST}" defer></script>\n`;
 
 function navConfig(o, config) {
     return {
@@ -165,7 +175,7 @@ function renderPage(o) {
     const main = [o.viewOpen && /^wiki:page:[A-Za-z0-9_-]{1,100}$/.test(o.viewOpen) ? ` data-ov-view-open="${o.viewOpen}"` : '',
         o.fold ? ` data-ov-fold-root="${esc(path)}"` : ''].join('');
     const out = main ? doc.replace(`<main id="main" class="wk-main">`, `<main id="main" class="wk-main"${main}>`) : doc;
-    return o.fold ? out.replace('</head>', () => `${FOLD_HEAD}</head>`) : out;
+    return out.replace('</head>', () => `${o.fold ? FOLD_HEAD : FOLD_ELSEWHERE}</head>`);
 }
 
 module.exports = { renderPage, asset, setRelease, SITE_NAME, DEFAULT_DESCRIPTION, AI_SUMMARY, NETWORK_URL, assetVersion };

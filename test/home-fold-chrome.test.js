@@ -75,8 +75,11 @@ const framesWith = (swipe) => new Set(swipe.seen.map((x) => x.split('@')[1])).si
     }
     const line = /<script src="\/shared\/ov-fold-first\.js\?v=[0-9a-f]+"><\/script>\n/.exec(html);
     assert.ok(line, 'the home loads the shared fold');
-    assert.ok(html.indexOf(line[0]) > html.lastIndexOf('rel="stylesheet"', html.indexOf('</head>')) && html.indexOf('</head>') - html.indexOf(line[0]) < 200, 'the head line comes after every stylesheet in <head>, not deferred');
-    assert.ok(!recent.includes('ov-fold-first') && !recent.includes('data-ov-fold'), 'no other page folds');
+    // After it only its inline script (which keeps Boost working: test/home-fold-boost-chrome.test.js).
+    assert.ok(html.indexOf(line[0]) > html.lastIndexOf('rel="stylesheet"', html.indexOf('</head>')) && /^<script>[^<]*<\/script>\n$/.test(html.slice(html.indexOf(line[0]) + line[0].length, html.indexOf('</head>'))), 'the head line comes after every stylesheet in <head>, not deferred');
+    // Another page names the file too, deferred (so Boost swaps between it and the home), and folds nothing.
+    assert.ok(!recent.includes('data-ov-fold'), 'no other page folds');
+    assert.ok(/<script src="\/shared\/ov-fold-first\.js\?v=[0-9a-f]+" defer><\/script>\n<\/head>/.test(recent), 'another page names the fold\'s head file deferred');
 
     if (process.env.OV_SKIP_BROWSER === '1' || !h || !h.findChrome()) {
         if (process.env.OV_REQUIRE_BROWSER === '1') throw new Error('home-fold-chrome requires Chrome');
