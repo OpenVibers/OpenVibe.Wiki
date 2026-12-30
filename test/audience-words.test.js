@@ -367,6 +367,7 @@ const EDITORS = 'Editors and owners of this wiki only';
     // 390 and 1280 px in real Chrome with wiki.css: the longest line wraps inside the screen; nothing scrolls sideways.
     let hb;
     try { hb = require('openvibe-shared/browser-harness'); } catch { hb = null; }
+    if (process.env.OV_SKIP_BROWSER !== '1' && process.env.OV_REQUIRE_BROWSER === '1' && !(hb && hb.findChrome())) throw new Error('audience-words: a browser is required (OV_REQUIRE_BROWSER=1) and no Chrome was found (set CHROME_BIN)');
     if (process.env.OV_SKIP_BROWSER === '1' || !hb || !hb.findChrome()) console.log('  - 390/1280: skipped (no Chrome)');
     else {
         await check('390 and 1280 px: who reads it now and the default fit the screen', async () => {
