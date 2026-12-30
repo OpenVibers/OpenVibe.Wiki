@@ -3,21 +3,14 @@
  * The "not on the list" gate in a real headless Chrome (openvibe-shared 4.123.0's [data-ov-share-gate]):
  * the page carries markup only, ov-share.js draws the gate, signed out it offers Sign in, and a
  * signed-in stranger is offered Ask for access — no console error and no CSP refusal.
- * Skipped (exit 0) without Chrome, or with OV_SKIP_BROWSER=1.
+ * Skipped (exit 0) without Chrome, or with OV_SKIP_BROWSER=1; OV_REQUIRE_BROWSER=1 makes a missing Chrome an error.
  */
 const assert = require('assert');
-const fs = require('fs');
+const hb = require('openvibe-shared/browser-harness');
+const c = require('./helpers/chrome');
+c.needChrome('share-gate-chrome');
 const H = require('./helpers');
 
-let playwright = null;
-try { playwright = require('playwright'); } catch {
-    try { playwright = require(process.env.PLAYWRIGHT_MODULE || '/home/workstation/openvibe/work/OpenVibe.Games/node_modules/playwright'); } catch { playwright = null; }
-}
-const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
-if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)) {
-    console.log('share-gate-chrome: skipped (no Chrome; set CHROME_BIN)');
-    process.exit(0);
-}
 const REFUSED = /Content Security Policy|Refused to (?:load|execute|apply)|Uncaught SyntaxError/i;
 let failures = 0;
 async function check(fn, name) {
@@ -60,45 +53,45 @@ async function check(fn, name) {
     const url = `${h.base}/w/handbook/${page.slug}`;
 
     let browser;
-    const errors = [];
-    const watch = (p) => {
-        p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-        p.on('pageerror', (e) => errors.push(String(e)));
-    };
+    const pages = [];
+    // Every console error, page error and browser log entry (a CSP refusal is one) of every page this test opened.
+    const errors = () => pages.flatMap((p) => p.state.errors.map((e) => e.text));
     const settled = async (p) => {
-        await p.waitForSelector('#share-gate .ov-share-gate', { timeout: 8000 });
-        return await p.$eval('#share-gate', (el) => el.textContent.replace(/\s+/g, ' ').trim());
+        await c.until(p, "document.querySelector('#share-gate .ov-share-gate')", { timeout: 8000, why: 'the gate is drawn' });
+        return await p.evaluate("document.querySelector('#share-gate').textContent.replace(/\\s+/g, ' ').trim()");
+    };
+    const open = async (as) => {
+        const ctx = await browser.newContext();
+        const p = await hb.openPage(browser, ctx);
+        pages.push(p);
+        if (as) await c.setCookie(p, 'ov_token', tok(as), h.base);
+        await p.goto(url);
+        return { p, ctx };
     };
 
     try {
         await check(async () => {
-            browser = await playwright.chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-            const ctx = await browser.newContext();
-            const p = await ctx.newPage();
-            watch(p);
-            const res = await p.goto(url, { waitUntil: 'load', timeout: 15000 });
-            assert.strictEqual(res.status(), 404, 'the gate answers 404, never the page');
+            browser = await c.start();
+            const { p, ctx } = await open(null);
+            assert.strictEqual(p.state.doc && p.state.doc.status, 404, 'the gate answers 404, never the page');
             const text = await settled(p);
             assert.ok(/Sign in/.test(text), `signed out the gate offers Sign in, got: ${text}`);
-            const href = await p.$eval('#share-gate .ov-share-gate a', (a) => a.getAttribute('href'));
+            const href = await p.evaluate("document.querySelector('#share-gate .ov-share-gate a').getAttribute('href')");
             assert.match(href, /^\/auth\/login\?next=/);
-            await ctx.close();
+            await ctx.dispose();
         }, 'headless Chrome: the gate draws itself, signed out, with Sign in');
 
         await check(async () => {
-            const ctx = await browser.newContext();
-            await ctx.addCookies([{ name: 'ov_token', value: tok(sam), url: h.base }]);
-            const p = await ctx.newPage();
-            watch(p);
-            await p.goto(url, { waitUntil: 'load', timeout: 15000 });
+            const { p, ctx } = await open(sam);
             const text = await settled(p);
             assert.ok(/Ask for access/.test(text), `a stranger is offered Ask for access, got: ${text}`);
             assert.ok(/@sam/.test(text), 'the gate names the account it is signed in as');
-            await ctx.close();
+            await ctx.dispose();
         }, 'headless Chrome: a stranger is offered Ask for access');
 
         await check(async () => {
-            assert.deepStrictEqual(errors.filter((e) => REFUSED.test(e)), []);
+            const refused = errors().filter((e) => REFUSED.test(e));
+            assert.deepStrictEqual(refused, [], `the gate page was refused: ${refused.join(' | ')}`);
         }, 'headless Chrome: no console error and no CSP refusal');
     } finally {
         if (browser) await browser.close().catch(() => {});

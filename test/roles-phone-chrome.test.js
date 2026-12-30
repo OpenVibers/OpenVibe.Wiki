@@ -8,9 +8,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-let h;
-try { h = require('openvibe-shared/browser-harness'); } catch { h = null; }
-if (process.env.OV_SKIP_BROWSER === '1' || !h || !h.findChrome()) { console.log('roles-phone-chrome: skipped (no Chrome)'); process.exit(0); }
+const h = require('openvibe-shared/browser-harness');
+require('./helpers/chrome').needChrome('roles-phone-chrome');
 
 const root = path.join(__dirname, '..');
 const css = fs.readFileSync(path.join(root, 'public', 'css', 'wiki.css'), 'utf8');

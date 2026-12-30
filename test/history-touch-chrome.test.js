@@ -2,7 +2,7 @@
 const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');
 const h=require('openvibe-shared/browser-harness');
 const H=require('./helpers');
-if(process.env.OV_SKIP_BROWSER==='1'||!h.findChrome()){console.log('history-touch-chrome: skipped');process.exit(0)}
+require('./helpers/chrome').needChrome('history-touch-chrome');
 (async()=>{
  const app=await H.boot(); const tok=H.userToken({subject:H.subject()});
  await H.req(app,'POST','/api/v1/spaces',{token:tok,body:{name:'History',slug:'history'}});

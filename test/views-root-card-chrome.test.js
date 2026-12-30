@@ -9,9 +9,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-let hb;
-try { hb = require('openvibe-shared/browser-harness'); } catch { hb = null; }
-if (process.env.OV_SKIP_BROWSER === '1' || !hb || !hb.findChrome()) { console.log('views-root-card-chrome: skipped (no Chrome)'); process.exit(0); }
+const hb = require('openvibe-shared/browser-harness');
+require('./helpers/chrome').needChrome('views-root-card-chrome');
 const H = require('./helpers');
 const { seed } = require('../server/wiki/seed');
 
