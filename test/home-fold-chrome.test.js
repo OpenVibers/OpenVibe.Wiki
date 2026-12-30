@@ -1,7 +1,8 @@
 'use strict';
 // The home draws what is far below the first screen when the reader gets near it (server/render/layout.js FOLD_HEAD,
 // openvibe-shared docs/fold.md). The served HTML is whole: <main> is the fold's root for / only, the shelves, the pages to
-// start with and the folds under them are its blocks, and nothing in the hero is one; no other page folds. In real Chrome
+// start with and the folds under them are its blocks, and nothing in the hero is one; no other page folds but for the
+// shared footer (a block on every page since openvibe-shared 4.583.0), and the head line is loaded once. In real Chrome
 // at 390 (touch), 768 and 1280: what is on the first screen is open and what is far below is folded; a hard swipe to the
 // bottom never shows a folded block; the page shifts no more than the same page unfolded as it loads, never scrolls
 // sideways, keeps the blocks' places for the next visit, and is not folded on a reload or on a visit to an #anchor; a jump
@@ -75,8 +76,16 @@ const framesWith = (swipe) => new Set(swipe.seen.map((x) => x.split('@')[1])).si
     }
     const line = /<script src="\/shared\/ov-fold-first\.js\?v=[0-9a-f]+"><\/script>\n/.exec(html);
     assert.ok(line, 'the home loads the shared fold');
-    assert.ok(html.indexOf(line[0]) > html.lastIndexOf('rel="stylesheet"', html.indexOf('</head>')) && html.indexOf('</head>') - html.indexOf(line[0]) < 200, 'the head line comes after every stylesheet in <head>, not deferred');
-    assert.ok(!recent.includes('ov-fold-first') && !recent.includes('data-ov-fold'), 'no other page folds');
+    // openvibe-shared/shell prints the head line on every page (4.583.0); the home must not load it a second time.
+    assert.strictEqual((html.match(/ov-fold-first\.js/g) || []).length, 1, 'the home loads the shared fold once');
+    const after = html.slice(html.indexOf(line[0]) + line[0].length, html.indexOf('</head>'));
+    assert.ok(html.indexOf(line[0]) > html.lastIndexOf('rel="stylesheet"', html.indexOf('</head>')) && html.indexOf(line[0]) < html.indexOf('</head>')
+        && !/rel="stylesheet"|<script [^>]*src="(?![^"]*"[^>]* defer)/.test(after), 'the head line comes after every stylesheet in <head>, not deferred, and nothing after it in <head> blocks');
+    // Every page has the shared head line and the shared footer as a block of its own (openvibe-shared 4.583.0, docs/fold.md);
+    // no other page has a fold root or a block of Wiki's, nor the home's Boost line.
+    assert.strictEqual((recent.match(/ov-fold-first\.js/g) || []).length, 1, 'another page loads the shared fold once, from the shell');
+    assert.deepStrictEqual((recent.match(/data-ov-fold(?:-root)?(?:="[^"]*")?/g) || []), ['data-ov-fold-root', 'data-ov-fold="ov-footer"'], 'no other page folds anything but the shared footer');
+    assert.ok(!recent.includes('OVFold.openAll'), 'no other page opens a fold on a Boost swap');
 
     if (process.env.OV_SKIP_BROWSER === '1' || !h || !h.findChrome()) {
         if (process.env.OV_REQUIRE_BROWSER === '1') throw new Error('home-fold-chrome requires Chrome');
