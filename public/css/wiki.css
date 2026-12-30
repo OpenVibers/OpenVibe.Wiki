@@ -258,6 +258,16 @@ main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap
   .wk-fold-block .sc-sec { padding: 0; }
 }
 @media (max-width: 640px) { .wk-fold-block { margin-top: 24px; } .wk-fold-block > summary span { display: none; } }
+/* The place a block of the home's fold takes on a first visit (layout.js FOLD_HEAD, openvibe-shared docs/fold.md): about
+   its height open, measured 12-29 with the official wiki from 360 to 1440 px, in the ranges where its columns change;
+   later visits keep the height it really took at that width. */
+[data-ov-fold^="shelf-"] { --ov-fold-guess: 2970px; } [data-ov-fold="read"] { --ov-fold-guess: 815px; }
+[data-ov-fold="wikis"] { --ov-fold-guess: 243px; } [data-ov-fold="faq"] { --ov-fold-guess: 335px; }
+[data-ov-fold="network"] { --ov-fold-guess: 2500px; } [data-ov-fold="shipped"] { --ov-fold-guess: 38px; }
+@media (min-width: 641px) and (max-width: 1023px) { [data-ov-fold^="shelf-"] { --ov-fold-guess: 3330px; } [data-ov-fold="read"] { --ov-fold-guess: 925px; } [data-ov-fold="network"] { --ov-fold-guess: 2950px; } }
+@media (min-width: 641px) and (max-width: 805px) { [data-ov-fold^="shelf-"] { --ov-fold-guess: 4435px; } [data-ov-fold="network"] { --ov-fold-guess: 3030px; } }
+@media (max-width: 640px) { [data-ov-fold^="shelf-"] { --ov-fold-guess: 4300px; } [data-ov-fold="read"] { --ov-fold-guess: 1200px; } [data-ov-fold="wikis"], [data-ov-fold="faq"], [data-ov-fold="network"], [data-ov-fold="shipped"] { --ov-fold-guess: 48px; } }
+@media (max-width: 560px) { [data-ov-fold^="shelf-"] { --ov-fold-guess: 2040px; } [data-ov-fold="read"] { --ov-fold-guess: 640px; } }
 /* What a reader may check before trusting a page, in its head (market outcomes 2, 3 and 5) */
 .wk-facts { flex-basis: 100%; margin: 6px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; font-size: .86rem; color: var(--text-secondary, #96a7c2); }
 .wk-facts a { color: var(--text-secondary, #96a7c2); text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }

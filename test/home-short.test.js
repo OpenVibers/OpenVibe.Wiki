@@ -50,7 +50,8 @@ const data = {
 
         // The folds: open in the page, closed on a phone, and their content stays in the page.
         for (const id of ['wikis', 'faq', 'network', 'shipped']) {
-            assert.ok(text.includes(`<details class="wk-fold wk-fold-block" id="${id}" open>`), `${id} is a fold, open in the page`);
+            // (Also a block of the home's fold, drawn when the reader gets near it: test/home-fold-chrome.test.js.)
+            assert.ok(text.includes(`<details class="wk-fold wk-fold-block" id="${id}" open data-ov-fold="${id}">`), `${id} is a fold, open in the page`);
             assert.ok(text.includes(`document.getElementById("${id}")`), `${id} has the script that closes it on a phone`);
         }
         assert.ok(text.includes('Who can start a wiki?'), 'the questions are still in the page');
