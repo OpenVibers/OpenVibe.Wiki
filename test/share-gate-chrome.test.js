@@ -95,7 +95,8 @@ async function check(fn, name) {
         }, 'headless Chrome: no console error and no CSP refusal');
     } finally {
         if (browser) await browser.close().catch(() => {});
-        await h.stop(); await h.closeDb();
+        // h.stop() also closes the database boot opened; a second close throws on PostgreSQL (pg-pool).
+        await h.stop();
         process.exit(failures ? 1 : 0);
     }
 })();
