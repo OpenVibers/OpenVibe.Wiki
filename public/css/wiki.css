@@ -129,7 +129,7 @@ main .sc-ic .ov-icon { --ovi-size: 28px !important; }
 @media (max-width: 640px) {
   main .sc-sec[id^="inside-"] .sc-grid { gap: 8px; }
   main .sc-sec[id^="inside-"] .sc-card { padding: 12px 14px; }
-  main .sc-sec[id^="inside-"] .sc-card small { -webkit-line-clamp: 2; line-clamp: 2; }
+  .wk-main .sc-sec[id^="inside-"] .sc-card small, main .sc-sec[id^="inside-"] .sc-card small { -webkit-line-clamp: 2; line-clamp: 2; }
 }
 
 /* The home (views.home): the numbers beside the hero, shelves by site group, ranked pages, questions, links around. */
@@ -165,16 +165,13 @@ main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap
 .wk-h-links a:hover, .wk-h-root a:hover { border-color: var(--wk-accent); }
 .wk-h-links b { display: block; }
 .wk-h-links small { display: block; color: var(--wk-muted); font-size: 13.5px; }
-@media (max-width: 560px) {
-  /* Phones: the shelves as compact two-up tiles (name and address); the summary is one tap away. */
-  .wk-h-group .sc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .wk-h-group .wk-h-card { padding: 10px 12px; }
-  .wk-h-group .wk-h-card .sc-ic, .wk-h-group .wk-h-card small { display: none !important; }
-  .wk-h-group .wk-h-card b { font-size: 14.5px; overflow-wrap: normal; }
-  .wk-h-group .wk-h-card span { min-width: 0; overflow-wrap: normal; }
-  .wk-h-group .wk-h-host { margin-top: 2px; font-size: 12px; }
-  .wk-h-stats dd { font-size: 1.3rem; }
+@media (max-width: 600px) {
+  /* Shared's phone card has two columns; keep its icon and give the meta its own bottom row. */
+  .wk-h-group .wk-h-card { padding: 10px 12px; grid-template-rows: auto 1fr auto; align-items: start; }
+  .wk-h-group .wk-h-card small { grid-row: 2; margin-top: 4px; }
+  .wk-h-group .wk-h-host { grid-area: 3 / 1 / 4 / -1; align-self: end; align-items: center; margin-top: 4px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+@media (max-width: 560px) { .wk-h-stats dd { font-size: 1.3rem; } }
 
 /* Infobox labels never break inside a word ("Reposi|tory"); a picture row spans the box. Pictures in the text sit
    beside the words, full width on phones. */
@@ -203,7 +200,7 @@ main .wk-h-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap
 @media (max-width: 599px) {
   .wk-h-group .sc-grid { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; scrollbar-width: none; gap: 10px; margin-left: -16px; margin-right: -16px; padding: 0 16px 4px; }
   .wk-h-group .sc-grid::-webkit-scrollbar { display: none; }
-  .wk-h-group .sc-grid > * { flex: 0 0 46%; min-width: 0; scroll-snap-align: start; }
+  .wk-h-group .sc-grid > * { flex: 0 0 max(46%, 200px); min-width: 0; scroll-snap-align: start; }
   .wk-h-rank > li:nth-child(n+4), .wk-recent > li:nth-child(n+6) { display: none; }
   .wk-h-fold > summary span { display: none; }
 }
