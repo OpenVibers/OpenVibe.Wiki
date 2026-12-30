@@ -55,7 +55,9 @@ async function until(fn, label, ms = 5000) {
             if (mode === 'down') return json(503, { ok: false, error: 'Network is busy' });
             const prev = notifications.get(body.key);
             notifications.set(body.key, { body, count: (prev ? prev.count : 0) + 1 });
-            if (mode === 'lost') return json(503, { ok: false, error: 'response lost after write' });
+            // One write whose response is lost, then Network is down until the restart: the worker retries every
+            // 25 ms, so without this the count before the restart would depend on how fast the machine is.
+            if (mode === 'lost') { mode = 'down'; return json(503, { ok: false, error: 'response lost after write' }); }
             return json(prev ? 200 : 201, { ok: true, created: !prev });
         }
         throw new Error(`unexpected outbound fetch ${url}`);
