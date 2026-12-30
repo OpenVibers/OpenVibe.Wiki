@@ -45,12 +45,13 @@ function foldMeta(body, cls = '') {
 }
 
 /**
- * A fold. The head is the heading the block had; the html is what it holds.
+ * A fold. The head is the heading the block had; the html is what it holds. drawn: also a block of the page's fold
+ * (openvibe-shared docs/fold.md), drawn when the reader gets near it on a fresh visit; the name is the id.
  *
- *   foldBlock({ id, head, html })
+ *   foldBlock({ id, head, html, drawn })
  */
-function foldBlock({ id, head, html }) {
-    return `<details class="wk-fold wk-fold-block" id="${esc(id)}" open><summary>${head}${foldMeta(html)}</summary>${html}</details>${foldScript(id)}`;
+function foldBlock({ id, head, html, drawn = false }) {
+    return `<details class="wk-fold wk-fold-block" id="${esc(id)}" open${drawn ? ` data-ov-fold="${esc(id)}"` : ''}><summary>${head}${foldMeta(html)}</summary>${html}</details>${foldScript(id)}`;
 }
 
 /** The script a fold carries: closed on a phone unless the reader opened it before, and it remembers that. */

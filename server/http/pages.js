@@ -196,9 +196,9 @@ function createPages({ svc, viewers, platform, config, log = console, limits, vi
         const viewCounts = await listViews([...recent, ...linked, ...[...shelves].flatMap(([id, shelf]) => (shelf ? [...(shelf.root ? [shelf.root] : []), ...shelf.pages].map((x) => ({ space: spaces.find((s) => s.id === id), page: x.page })) : []))]);
         const body = views.home({ spaces, recent, shelves, stats, linked, groups, generated, actor: req.actor, rules, viewCounts })
             // The shipped list is a part a reader rarely needs: a fold on a phone, the section it was where there is room.
-            + foldBlock({ id: 'shipped', head: '<h2 id="wk-shipped-h">Recently shipped on OpenVibe.Wiki</h2>', html: frame.shipped({ service: 'wiki', title: 'Recently shipped on OpenVibe.Wiki' }) });
+            + foldBlock({ id: 'shipped', drawn: true, head: '<h2 id="wk-shipped-h">Recently shipped on OpenVibe.Wiki</h2>', html: frame.shipped({ service: 'wiki', title: 'Recently shipped on OpenVibe.Wiki' }) });
         send(req, res, 200, body, {
-            robots: 'index, follow', cache: 'public', active: 'home', path: '/', styles: [showcase.STYLESHEET],
+            robots: 'index, follow', cache: 'public', active: 'home', path: '/', styles: [showcase.STYLESHEET], fold: true,
             summary: AI_SUMMARY, description: HOME_DESCRIPTION,
             head: rules.length ? `<style>@supports selector(:has(*)){@media (max-width:640px){${rules.join('')}}</style>` : '',
             jsonLd: views.homeJsonLd({ shelves, spaces: spaces.filter((s) => s.kind === 'official' && s.visibility === 'public'), baseUrl: config.baseUrl }),

@@ -190,7 +190,7 @@ function home({ spaces, recent, shelves = new Map(), stats = null, linked = [], 
     // Network has told us them (a page's domain → the launcher's group), else one grid.
     const shelved = official.filter((s) => shelves.get(s.id) && shelves.get(s.id).pages.length);
     const unshelved = official.filter((s) => !shelved.includes(s));
-    const inside = shelved.map((s) => {
+    const inside = shelved.map((s, i) => {
         const shelf = shelves.get(s.id);
         const day = shelf.updated ? new Date(Number(shelf.updated)).toISOString().slice(0, 10) : null;
         let blocks;
@@ -219,7 +219,7 @@ function home({ spaces, recent, shelves = new Map(), stats = null, linked = [], 
             }))
             : html`${blocks.map(groupHtml)}`;
         const lede = `${s.description ? `${s.description.replace(/\.?\s*$/, '.')} ` : ''}${plural(shelf.total, 'page')}${day ? `, updated ${day}` : ''}.`;
-        return html`<section class="sc-sec wk-h-shelf" id="inside-${s.slug}" aria-labelledby="wk-in-${s.slug}"><h2 id="wk-in-${s.slug}">The ${s.name} wiki</h2><p class="sc-lede">${lede}</p>
+        return html`<section class="sc-sec wk-h-shelf" id="inside-${s.slug}" data-ov-fold="shelf-${String(i + 1)}" aria-labelledby="wk-in-${s.slug}"><h2 id="wk-in-${s.slug}">The ${s.name} wiki</h2><p class="sc-lede">${lede}</p>
 ${shelf.root ? html`<p class="wk-h-root"><a href="${wpath(s, shelf.root.page)}"${viewAttrs(s, shelf.root.page, viewCounts)}><b>Start with ${shelf.root.page.title}</b>${shelf.root.summary ? html`<span>${shelf.root.summary}</span>` : ''}${countable(s, shelf.root.page) ? html`<span class="wk-h-vc">${viewPlace(s, shelf.root.page)}</span>` : ''}</a></p>` : ''}
 ${body}<p class="wk-more"><a href="/s/${e(s.slug)}">Every page of ${s.name}, as a tree</a></p></section>`;
     });
@@ -276,9 +276,9 @@ ${raw(vibeCards(generated))}<p class="wk-more"><a href="/vibe">Vibe a wiki</a></
 })) : ''}
 <div id="spaces"></div>
 ${inside}
-${pick('read', 'Pages to start with', 'Pages to start with', [linkedPane, recentPane])}
+${(linkedPane || recentPane) ? html`<div data-ov-fold="read">${pick('read', 'Pages to start with', 'Pages to start with', [linkedPane, recentPane])}</div>` : ''}
 ${(officialPane || communityPane) ? raw(foldBlock({
-    id: 'wikis',
+    id: 'wikis', drawn: true,
     head: '<h2 id="wk-wikis-h">Wikis to explore</h2>',
     html: String(html`${officialPane ? raw(officialPane.html) : ''}${communityPane ? raw(communityPane.html) : ''}`),
 })) : ''}
@@ -295,12 +295,12 @@ ${(officialPane || communityPane) ? raw(foldBlock({
     }))}
 ${raw(steps)}</details></div>
 ${raw(foldBlock({
-    id: 'faq',
+    id: 'faq', drawn: true,
     head: '<h2 id="wk-faq-h">Questions</h2>',
     html: String(html`<section class="sc-sec wk-h-faq" aria-labelledby="wk-faq-h">${FAQ.map((f) => html`<details><summary>${f.q}</summary><p>${f.a}</p></details>`)}</section>`),
 }))}
 ${raw(foldBlock({
-    id: 'network',
+    id: 'network', drawn: true,
     head: '<h2 id="wk-part-h">Part of OpenVibe</h2>',
     html: String(showcase.network({ service: 'wiki' })),
 }))}`;

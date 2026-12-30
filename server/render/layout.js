@@ -67,6 +67,12 @@ function assetVersion(rel) { asset(rel); return hashes.get(rel); }
 let RELEASE = 'dev';
 function setRelease(id) { if (id) RELEASE = String(id); }
 
+// openvibe-shared's fold (docs/fold.md): on a fresh visit, the blocks of the page's root (data-ov-fold) far below the first
+// screen are drawn when the reader gets near them; the HTML stays whole. Last in <head>, after every stylesheet, so the
+// first screen it opens before the first paint is measured as it will be drawn. A Boost swap back to a folded page opens
+// all of it: the part watches only the blocks it was loaded with.
+const FOLD_HEAD = `<script src="${serve.url('ov-fold-first.js')}"></script>\n<script>document.addEventListener('ov:boost:load',function(){if(window.OVFold)OVFold.openAll()})</script>\n`;
+
 function navConfig(o, config) {
     return {
         service: 'wiki',
@@ -93,7 +99,8 @@ function navConfig(o, config) {
  * o: title, description, summary (one line an AI can read, for the shell's ai-summary meta and
  * WebPage JSON-LD), path (canonical path), robots or decision (one is required: the gate's
  * decision for an article, an explicit string for every other page), head (extra head HTML, added
- * after the shared tags), jsonLd, ogType, body, active, actor, config, feeds, styles, query
+ * after the shared tags), jsonLd, ogType, body, active, actor, config, feeds, styles, query, fold (true: <main> is the
+ * fold's root on this path, openvibe-shared docs/fold.md)
  */
 const { TWIN_PATH_RE } = require('../agent-pages');
 
@@ -155,8 +162,10 @@ function renderPage(o) {
     });
     // A page that shows one public item says so on its <main> (openvibe-shared 4.532.0 ov-views.js opens it once, also
     // after a Boost move, and stops it when the page is left). openvibe-publishing's layout has no attribute for it.
-    if (!o.viewOpen || !/^wiki:page:[A-Za-z0-9_-]{1,100}$/.test(o.viewOpen)) return doc;
-    return doc.replace(`<main id="main" class="wk-main">`, `<main id="main" class="wk-main" data-ov-view-open="${o.viewOpen}">`);
+    const main = [o.viewOpen && /^wiki:page:[A-Za-z0-9_-]{1,100}$/.test(o.viewOpen) ? ` data-ov-view-open="${o.viewOpen}"` : '',
+        o.fold ? ` data-ov-fold-root="${esc(path)}"` : ''].join('');
+    const out = main ? doc.replace(`<main id="main" class="wk-main">`, `<main id="main" class="wk-main"${main}>`) : doc;
+    return o.fold ? out.replace('</head>', () => `${FOLD_HEAD}</head>`) : out;
 }
 
 module.exports = { renderPage, asset, setRelease, SITE_NAME, DEFAULT_DESCRIPTION, AI_SUMMARY, NETWORK_URL, assetVersion };
