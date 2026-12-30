@@ -27,8 +27,8 @@ function frameOf(html, where) {
     assert.ok(/<meta name="ov-boost" content="wiki@[^"]+">/.test(head), `${where}: the boost marker`);
     assert.ok(/<script src="\/shared\/boost\.js\?v=[0-9a-f]+" data-main="#main" defer><\/script>/.test(head), `${where}: the boost script`);
     assert.ok(body.includes('<div id="navbar-mount"><nav class="openvibe-navbar" aria-label="Site"'), `${where}: the server navbar mount`);
-    assert.ok(body.includes('data-ov-nav-link="true" href="/">Wikis</a>'), `${where}: the home link is in server HTML`);
-    assert.ok(body.includes('data-ov-nav-link="true" href="/recent">Recent changes</a>'), `${where}: recent changes is in server HTML`);
+    assert.ok(/data-ov-nav-link="true" href="\/"[^>]*>Wikis<\/a>/.test(body), `${where}: the home link is in server HTML`);
+    assert.ok(/data-ov-nav-link="true" href="\/recent"[^>]*>Recent changes<\/a>/.test(body), `${where}: recent changes is in server HTML`);
     assert.ok(body.includes('id="ov-footer"'), `${where}: the server-rendered footer`);
     assert.ok(body.includes('OpenVibeFooter.init(window.__OV_PAGE.footer)'), `${where}: the footer is initialised`);
     assert.ok(body.includes('<header class="wk-bar">'), `${where}: the site header`);
