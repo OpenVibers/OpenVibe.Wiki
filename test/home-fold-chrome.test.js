@@ -87,11 +87,8 @@ const framesWith = (swipe) => new Set(swipe.seen.map((x) => x.split('@')[1])).si
     assert.deepStrictEqual((recent.match(/data-ov-fold(?:-root)?(?:="[^"]*")?/g) || []), ['data-ov-fold-root', 'data-ov-fold="ov-footer"'], 'no other page folds anything but the shared footer');
     assert.ok(!recent.includes('OVFold.openAll'), 'no other page opens a fold on a Boost swap');
 
-    if (process.env.OV_SKIP_BROWSER === '1' || !h || !h.findChrome()) {
-        if (process.env.OV_REQUIRE_BROWSER === '1') throw new Error('home-fold-chrome requires Chrome');
-        console.log('home-fold-chrome: skipped (no Chrome)');
-        return;
-    }
+    // The one gate every Wiki Chrome test uses: OV_SKIP_BROWSER=1 skips even when OV_REQUIRE_BROWSER=1 is set too.
+    require('./helpers/chrome').needChrome('home-fold-chrome');
     const serve = (page) => {
         const app = express();
         app.get('/', (_q, res) => res.type('html').send(page));
