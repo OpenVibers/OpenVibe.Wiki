@@ -23,7 +23,7 @@ const TERMS = {
         'not-an-object',
     ],
 };
-const jsonRes = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
+const jsonRes = (body, ok = true, status = 200) => new Response(JSON.stringify(body), { status: ok ? 200 : status });
 
 (async () => {
     // cleanTerm: only labelled https targets survive.

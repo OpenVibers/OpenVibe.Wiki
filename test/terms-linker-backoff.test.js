@@ -24,15 +24,11 @@ function registry({ away = false } = {}) {
     state.fetch = async () => {
         state.asks += 1;
         if (state.away) throw new Error('the registry is away');
-        return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-                version: 't1',
-                count: 1,
-                terms: [{ id: 'europa-clipper', label: 'Europa Clipper', aliases: ['Europa Clipper'], url: TERM_URL, kind: 'concept', site: 'wiki', summary: 'A probe on its way to Jupiter.' }],
-            }),
-        };
+        return new Response(JSON.stringify({
+            version: 't1',
+            count: 1,
+            terms: [{ id: 'europa-clipper', label: 'Europa Clipper', aliases: ['Europa Clipper'], url: TERM_URL, kind: 'concept', site: 'wiki', summary: 'A probe on its way to Jupiter.' }],
+        }), { status: 200 });
     };
     return state;
 }

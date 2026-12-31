@@ -18,7 +18,7 @@ function registry(body) {
     state.fetch = async () => {
         state.asks += 1;
         const answer = state.body;
-        return { ok: true, status: 200, json: async () => answer };
+        return new Response(JSON.stringify(answer), { status: 200 });
     };
     return state;
 }
