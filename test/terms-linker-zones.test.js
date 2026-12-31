@@ -73,7 +73,7 @@ const linksIn = (html) => (html.match(/<a class="ov-term"/g) || []).length;
 
 (async () => {
     const reg = { asks: 0 };
-    const fetchImpl = async () => { reg.asks += 1; return { ok: true, status: 200, json: async () => ({ version: 'z1', count: TERMS.length, terms: TERMS }) }; };
+    const fetchImpl = async () => { reg.asks += 1; return new Response(JSON.stringify({ version: 'z1', count: TERMS.length, terms: TERMS }), { status: 200 }); };
     const linker = createTermsLinker({ baseUrl: 'https://registry.test', fetchImpl, log: { warn() {} } });
     const render = (source, exists) => renderBody(source, {
         currentSpace: 'terms',

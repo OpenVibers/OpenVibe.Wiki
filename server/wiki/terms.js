@@ -7,6 +7,7 @@
  * the failure propagates so the route answers honestly instead of inventing terms.
  * Entries without a label or an https target URL are dropped here, never rendered.
  */
+const { readRegistry } = require('../terms-registry');
 const HTTPS = /^https:\/\//;
 
 function cleanTerm(t) {
@@ -37,14 +38,13 @@ function createTermsClient({ networkUrl, fetchImpl = null, ttlMs = 10 * 60 * 100
     async function refresh() {
         const fetchFn = fetchImpl || globalThis.fetch;
         try {
+            const signal = AbortSignal.timeout(timeoutMs);
             const res = await fetchFn(`${networkUrl}/api/v1/terms`, {
-                headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs),
+                headers: { accept: 'application/json' }, signal,
             });
-            if (!res || !res.ok) throw new Error(`terms registry answered ${res && res.status}`);
-            const data = await res.json();
-            if (!data || !Array.isArray(data.terms)) throw new Error('terms registry answered without a terms list');
+            const { data, terms } = await readRegistry(res, signal);
             cache = { at: now(), version: typeof data.version === 'string' ? data.version : '',
-                terms: data.terms.map(cleanTerm).filter(Boolean) };
+                terms: terms.map(cleanTerm).filter(Boolean) };
             return cache;
         } catch (err) {
             if (cache) return cache;

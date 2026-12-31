@@ -27,17 +27,11 @@
  * written; and a byline is a person's name, never a term (name and person auto-linking stays off).
  */
 const OVTerms = require('openvibe-shared/ov-terms');
+const { readRegistry, registryTerms } = require('./terms-registry');
 
 const REFRESH_MS = 5 * 60 * 1000;
 const BACKOFF_MS = 30 * 1000;
 const BACKOFF_MAX_MS = 15 * 60 * 1000;
-
-/** The terms of a real registry answer, or null for anything else (a status page, a partial list). */
-function registryTerms(body) {
-    if (!body || typeof body !== 'object' || !Array.isArray(body.terms)) return null;
-    if (body.count !== undefined && body.count !== body.terms.length) return null;
-    return body.terms;
-}
 
 /** The class names of the rendered blocks whose words never link (see above). */
 const NO_LINK_CLASSES = new Set(['ov-wikilink', 'ov-chat', 'ov-infobox', 'ov-callout-title', 'ov-kicker', 'ov-card-title',
@@ -74,11 +68,9 @@ function createTermsLinker({ baseUrl, fetchImpl = fetch, now = Date.now, log = c
         if (now() < nextAt) return cache ? cache.matcher : null;
         if (!inflight) {
             inflight = (async () => {
-                const res = await fetchImpl(`${baseUrl}/api/v1/terms`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
-                if (!res.ok) throw new Error(`registry answered ${res.status}`);
-                const body = await res.json();
-                const terms = registryTerms(body);
-                if (!terms) throw new Error('registry answered without a terms list');
+                const signal = AbortSignal.timeout(5000);
+                const res = await fetchImpl(`${baseUrl}/api/v1/terms`, { headers: { Accept: 'application/json' }, signal });
+                const { data: body, terms } = await readRegistry(res, signal);
                 const at = now();
                 cache = { matcher: OVTerms.compile(terms, { version: body.version || null }), at };
                 failures = 0;
