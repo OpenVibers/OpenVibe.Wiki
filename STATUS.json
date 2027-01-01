@@ -11,7 +11,7 @@
   "sdk": "openvibe-sdk v0.266.0",
   "shared": "openvibe-shared v4.598.0",
   "packages": [
-    "openvibe-publishing v1.18.0",
+    "openvibe-publishing v1.19.0",
     "openvibe-shared v4.598.0",
     "openvibe-sdk v0.266.0"
   ],
